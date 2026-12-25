@@ -1,8 +1,8 @@
 import { API } from "../src/protocol.ts";
 import type { Connection } from "../src/protocol.ts";
 
-/** Sends JSON and returns the status and JSON that come back. Obsidian and Node do this differently. */
-export type Post = (url: string, body: unknown) => Promise<{ status: number; json: unknown }>;
+/** Sends JSON and returns what comes back. Obsidian and Node do this differently. */
+export type Post = (url: string, body: unknown) => Promise<{ status: number; text: string }>;
 
 export interface Invitation {
 	server: string;
@@ -36,10 +36,19 @@ export async function createVault(post: Post, server: string, setupCode: string,
 }
 
 async function connect(post: Post, server: string, path: string, body: unknown): Promise<Connection> {
-	const { status, json } = await post(server + path, body);
-	const { vault, token, error } = json as { vault?: string; token?: string; error?: string };
+	const { status, text } = await post(server + path, body);
+	const { vault, token, error } = readReply(text);
 	if (!vault || !token) throw new Error(error ?? `The server replied ${status}`);
 	return { server, vault, token };
+}
+
+/** Something between here and the server, such as a Wi-Fi login page, can answer with something else. */
+function readReply(text: string): { vault?: string; token?: string; error?: string } {
+	try {
+		return (JSON.parse(text) as object | null) ?? {};
+	} catch {
+		return {};
+	}
 }
 
 /** Tokens and notes must not cross the internet unencrypted. */

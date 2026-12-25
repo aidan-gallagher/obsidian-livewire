@@ -1,4 +1,5 @@
 import { fromBase64, toBase64 } from "lib0/buffer";
+import { uuidv4 } from "lib0/random";
 import * as Y from "yjs";
 
 import { isSyncable, withSuffix } from "../src/protocol.ts";
@@ -278,7 +279,7 @@ export class Engine {
 
 	/** Gives a file that is not a note yet an ID of its own. */
 	private name(path: string): string {
-		const id = crypto.randomUUID();
+		const id = uuidv4();
 		this.fresh.add(id);
 		this.places.set(id, path);
 		return id;

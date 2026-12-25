@@ -29,8 +29,7 @@ const SETTINGS_KEY = "livewire";
 /** Obsidian's own requests are not limited to servers that allow web pages to call them. */
 const post: Post = async (url, body) => {
 	const response = await requestUrl({ url, method: "POST", contentType: "application/json", body: JSON.stringify(body), throw: false });
-	const isJson = response.headers["content-type"]?.includes("application/json");
-	return { status: response.status, json: isJson ? response.json : {} };
+	return { status: response.status, text: response.text };
 };
 
 export default class Livewire extends Plugin {

@@ -101,7 +101,7 @@ function folderStore(root: string): Store {
 
 const post: Post = async (url, body) => {
 	const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-	return { status: response.status, json: await response.json().catch(() => ({})) };
+	return { status: response.status, text: await response.text() };
 };
 
 async function pair(root: string, link: string, name: string): Promise<void> {

@@ -22,6 +22,13 @@ describe("starting a vault", () => {
 });
 
 describe("pairing", () => {
+	it("explains a reply that did not come from the server", async () => {
+		for (const text of ["<html>Log in to the Wi-Fi</html>", "", "null"]) {
+			const wifi = async () => ({ status: 200, text });
+			await expect(joinVault(wifi, { server: "https://example.com", vault: "a", code: "b" }, "Phone")).rejects.toThrow("The server replied 200");
+		}
+	});
+
 	it("connects a device through a link, which works once", async () => {
 		const laptop = await newVault();
 		const link = invitationLink({ ...laptop, code: await invite(laptop) });

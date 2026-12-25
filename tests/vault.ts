@@ -10,7 +10,7 @@ import { SERVER_KEY } from "./server.ts";
 
 export const post: Post = async (url, body) => {
 	const response = await fetch(url, { method: "POST", body: JSON.stringify(body) });
-	return { status: response.status, json: await response.json() };
+	return { status: response.status, text: await response.text() };
 };
 
 export async function newVault(): Promise<Connection> {
