@@ -52,6 +52,10 @@ export default class LiveVaultSync extends Plugin {
 			// Any web page can open such a link, and joining a stranger's vault would send them every note.
 			else confirmPairing(this, invitation);
 		});
+		this.registerDomEvent(document, "visibilitychange", () => {
+			if (document.visibilityState === "visible") this.live?.wake();
+		});
+		this.registerDomEvent(window, "online", () => this.live?.wake());
 		this.registerEditorExtension(editorSlot);
 		this.register(
 			trackViews(this.app.workspace, {

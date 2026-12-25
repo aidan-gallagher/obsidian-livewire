@@ -17,14 +17,17 @@ export class ObsidianApp {
 	page!: Page;
 	private readonly data: string;
 	private readonly port: number;
+	private readonly mobile: boolean;
 	private process: ChildProcess | undefined;
 	private browser: Browser | undefined;
 
-	constructor(root: string, name: string, port: number) {
+	/** With `mobile`, Obsidian runs as it does on a phone, except that it still uses the desktop's way to reach files. */
+	constructor(root: string, name: string, port: number, mobile = false) {
 		this.name = name;
 		this.vault = join(root, name, "vault");
 		this.data = join(root, name, "data");
 		this.port = port;
+		this.mobile = mobile;
 	}
 
 	async create(files: Record<string, string>): Promise<void> {
@@ -51,6 +54,12 @@ export class ObsidianApp {
 			if (message.type() === "error" || message.type() === "warning") console.log(`  [${this.name}] ${message.text().slice(0, 300)}`);
 		});
 		await this.page.waitForFunction("window.app?.workspace?.layoutReady");
+		if (!this.mobile) return;
+		await this.page.setViewportSize({ width: 390, height: 844 });
+		if (await this.page.evaluate("app.isMobile")) return;
+		// Reloads the window.
+		await this.page.evaluate("app.emulateMobile(true)").catch(() => {});
+		await this.page.waitForFunction("window.app?.isMobile && app.workspace?.layoutReady");
 	}
 
 	settings(): Promise<{ connection?: Connection }> {

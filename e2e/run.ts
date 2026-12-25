@@ -57,7 +57,7 @@ async function check(name: string, work: () => Promise<string | void>): Promise<
 }
 
 const laptop = new ObsidianApp(root, "Laptop", 9301);
-const phone = new ObsidianApp(root, "Phone", 9302);
+const phone = new ObsidianApp(root, "Phone", 9302, true);
 const tablet = new ObsidianApp(root, "Tablet", 9303);
 const apps = [laptop, phone, tablet];
 

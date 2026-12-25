@@ -38,11 +38,12 @@ export class LiveRemote implements Remote {
 		this.close();
 		const socket = new WebSocket(this.url, [SOCKET_PROTOCOL, this.token]);
 		this.socket = socket;
+		this.heardAt = Date.now();
+		this.pingTimer = setInterval(() => this.ping(socket), PING_MS);
 		socket.addEventListener("open", () => {
 			if (this.socket !== socket) return;
 			this.retryMs = 1000;
 			this.heardAt = Date.now();
-			this.pingTimer = setInterval(() => this.ping(socket), PING_MS);
 			this.handlers.onConnected();
 		});
 		socket.addEventListener("message", (event) => {
@@ -60,6 +61,7 @@ export class LiveRemote implements Remote {
 
 	close(): void {
 		clearTimeout(this.retryTimer);
+		this.retryTimer = undefined;
 		clearInterval(this.pingTimer);
 		const socket = this.socket;
 		if (!socket) return;
@@ -68,6 +70,11 @@ export class LiveRemote implements Remote {
 		for (const request of this.waiting.values()) request.reject(new Error("Disconnected"));
 		this.waiting.clear();
 		this.handlers.onDisconnected();
+	}
+
+	/** Call when the device wakes up or finds a network, so it reconnects at once instead of at the next try. */
+	wake(): void {
+		if (this.retryTimer !== undefined || (this.socket && this.isSilent())) this.connect();
 	}
 
 	list(): Promise<NoteSummary[]> {
@@ -103,10 +110,14 @@ export class LiveRemote implements Remote {
 		this.socket?.send(JSON.stringify(message));
 	}
 
-	/** A phone that slept can hold a dead socket that never reports closing. */
+	/** A phone that slept can hold a dead socket that never reports closing, and a bad network one that never opens. */
 	private ping(socket: WebSocket): void {
-		if (Date.now() - this.heardAt > PING_MS + TIMEOUT_MS) this.connect();
+		if (this.isSilent()) this.connect();
 		else if (socket.readyState === WebSocket.OPEN) socket.send("ping");
+	}
+
+	private isSilent(): boolean {
+		return Date.now() - this.heardAt > PING_MS + TIMEOUT_MS;
 	}
 
 	private receive(message: ServerMessage): void {
