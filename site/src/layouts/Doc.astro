@@ -1,8 +1,9 @@
 ---
 import type { MarkdownLayoutProps } from "astro";
+import Next from "../components/Next.astro";
 import Page from "./Page.astro";
 
-type Props = MarkdownLayoutProps<{ title: string; description: string; lead: string }>;
+type Props = MarkdownLayoutProps<{ title: string; description: string; lead: string; next?: { href: string; title: string; text: string } }>;
 const { frontmatter, headings } = Astro.props;
 ---
 
@@ -21,4 +22,5 @@ const { frontmatter, headings } = Astro.props;
 			<slot />
 		</article>
 	</div>
+	{frontmatter.next && <Next {...frontmatter.next} />}
 </Page>

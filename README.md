@@ -12,11 +12,11 @@ Livewire is an early version. It syncs notes only, without pictures or version h
 
 1. Press the button above to start your own server.
 2. Open your new server's address and follow its instructions to give it a key.
-3. In Obsidian, install **BRAT** from Community plugins, then use it to add `aidan-gallagher/obsidian-livewire`.
+3. In Obsidian, install **BRAT** from Community plugins, then use it to add `aidan-gallagher/obsidian-livewire`. Pick **Latest version**, because BRAT does nothing without one.
 4. In **Settings → Livewire**, enter the server's address, and the key as the setup code. Press **Start**.
 5. To add another device, press **Show QR code** and scan it.
 
-[The website](https://obsidian-livewire-site.aidangallagher.workers.dev/#set-up) has each step in detail, and a way to do it from a terminal. It also explains [how Livewire works](https://obsidian-livewire-site.aidangallagher.workers.dev/how-it-works).
+[The website](https://obsidian-livewire-site.aidangallagher.workers.dev/set-up) has each step in detail, and a way to do it from a terminal. It also explains [how Livewire works](https://obsidian-livewire-site.aidangallagher.workers.dev/how-it-works).
 
 ## Sync a folder without Obsidian
 

@@ -1,0 +1,20 @@
+---
+/** The way to the next page. */
+interface Props {
+	href: string;
+	title: string;
+	text: string;
+}
+const { href, title, text } = Astro.props;
+---
+
+<aside class="next">
+	<a class="wide" href={href}>
+		<span class="what">{title}</span>
+		<span class="why">{text}</span>
+		<svg viewBox="0 0 400 70" aria-hidden="true" preserveAspectRatio="xMinYMid meet">
+			<g class="near"><path d="M10 420C10 120 20 35 150 35" /><path class="plug" d="M148 24h14v22h-14zM162 29.500h11M162 40.500h11" /></g>
+			<g class="far"><path d="M1400 35H232" /><path class="socket" d="M234 22h-20v26h20z" /></g>
+		</svg>
+	</a>
+</aside>

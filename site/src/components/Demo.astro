@@ -2,14 +2,14 @@
 /** Two devices that share a note. With `server`, what passes between them is shown as well. */
 interface Props {
 	server?: boolean;
-	/** Types something by itself once it can be seen. */
-	play?: boolean;
+	/** What it does by itself once it can be seen: only type, or also lose the connection and find it again. */
+	play?: "typing" | "story";
 }
-const { server = false, play = false } = Astro.props;
+const { server = false, play } = Astro.props;
 const DEVICES = ["Laptop", "Phone"];
 ---
 
-<div class:list={["demo", { server }]} data-demo data-play={play ? "" : undefined}>
+<div class:list={["demo", { server }]} data-demo data-play={play}>
 	{
 		DEVICES.map((name) => (
 			<div class:list={["device", name.toLowerCase()]}>
@@ -28,8 +28,11 @@ const DEVICES = ["Laptop", "Phone"];
 						)}
 					</div>
 					<div class="note">
-						<div class="ink" aria-hidden="true" />
-						<textarea spellcheck="false" autocomplete="off" autocapitalize="off" aria-label={`The note on the ${name.toLowerCase()}`} />
+						<p class="title">Camping list</p>
+						<div class="text">
+							<div class="ink" aria-hidden="true" />
+							<textarea spellcheck="false" autocomplete="off" autocapitalize="off" aria-label={`The note on the ${name.toLowerCase()}`} />
+						</div>
 					</div>
 				</div>
 			</div>

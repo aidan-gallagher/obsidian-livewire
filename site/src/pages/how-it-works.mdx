@@ -3,25 +3,27 @@ layout: ../layouts/Doc.astro
 title: How it works
 description: What happens between typing a letter on one device and seeing it on another, how edits merge, and where your notes are kept.
 lead: Every device keeps its own copy of your notes. A small server in the middle passes changes between them.
+next:
+  href: /set-up
+  title: Set it up
+  text: Start your own server and connect your devices, in five steps.
 ---
 
 import Demo from "../components/Demo.astro";
 import Merge from "../components/Merge.astro";
+import Trip from "../components/Trip.astro";
 
 ## See it happen
 
 Type in either note. The middle shows what your server receives. Then switch on flight mode, type on both, and switch it off again.
 
-<Demo server play />
+<Demo server play="typing" />
 
 The network here is pretend, but the merging is real. This page uses [Yjs](https://github.com/yjs/yjs), the same library as Livewire.
 
 ## What happens when you type
 
-1. **You type in Obsidian.** Livewire watches the note you have open, so it doesn't wait for Obsidian to save the file.
-2. **It sends the change, not the note.** It groups whatever you typed in the last twentieth of a second, which is usually a letter or two.
-3. **Your server saves the change,** then passes it to every other device that's connected.
-4. **The other devices add it to their copy.** If the note is open there, you see the letters arrive. If it isn't, Livewire updates the file.
+<Trip />
 
 In tests over the internet, the whole trip takes about a tenth of a second.
 
@@ -43,11 +45,13 @@ It also notices edits made while Obsidian was closed, or by another app. It comp
 
 ## Moving and deleting notes
 
-- **Moving or renaming:** every note has a permanent ID, separate from its name. A rename stays a rename, and you can carry on typing in a note while another device moves it.
-- **Deleting:** the note is deleted on your other devices too. Each one follows its own **Deleted files** setting in Obsidian, which normally means the trash.
-- **Editing a note that another device deleted:** the edit wins, and the note comes back.
-- **Two new notes with the same name:** Livewire keeps both. If they're different, one gets "conflict" and the time added to its name.
-- **Lots of notes disappearing at once:** if ten or more notes, and over half the vault, go missing while Livewire isn't watching, it assumes something went wrong with the folder. It puts them back instead of deleting them everywhere.
+| When this happens | Livewire does this |
+| --- | --- |
+| You move or rename a note | Moves it on the other devices. Every note has a permanent ID, separate from its name, so you can carry on typing in it while another device moves it |
+| You delete a note | Deletes it on the other devices. Each one follows its own **Deleted files** setting in Obsidian, which normally means the trash |
+| You edit a note that another device deleted | Keeps your edit, and brings the note back |
+| Two devices make a note with the same name | Keeps both. If they're different, one gets "conflict" and the time added to its name |
+| Ten or more notes, and over half the vault, go missing while Livewire isn't watching | Assumes something went wrong with the folder. It puts them back instead of deleting them everywhere |
 
 ## Where everything is kept
 

@@ -1,0 +1,13 @@
+---
+/** What happens to a letter between two devices. */
+const STEPS = [
+	["You type", "Livewire watches the note you have open, so it doesn't wait for Obsidian to save the file."],
+	["The change is sent", "Only the change, not the note. Whatever you typed in the last twentieth of a second goes together."],
+	["Your server saves it", "Then it passes the change to every other device that's connected."],
+	["The others add it", "If the note is open there, you see the letters arrive. If it isn't, Livewire updates the file."],
+];
+---
+
+<ol class="trip">
+	{STEPS.map(([what, how]) => <li><b>{what}</b><span>{how}</span></li>)}
+</ol>
