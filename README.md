@@ -23,18 +23,15 @@ flowchart LR
 
 ## Connect your devices
 
-1. On the computer, make a vault with the plugin in it. This also makes `my-vault.zip` for a phone:
-   ```bash
-   npm install
-   scripts/new-vault.sh ~/my-vault
-   ```
-2. Print the setup code:
+1. On each device, install **BRAT** from Community plugins, then use it to add `aidan-gallagher/obsidian-livewire-plugin`.
+2. Print the setup code, which only the first device needs:
    ```bash
    npm run --silent setup-code
    ```
-3. In Obsidian, open `~/my-vault` and trust its author. In **Settings → Livewire**, enter the server's address and the setup code, then press **Start**.
-4. On the phone, unzip `my-vault.zip` into Obsidian's folder, open the vault and trust its author.
-5. On the computer, press **Show QR code** and scan it with the phone's camera.
+3. On the first device, go to **Settings → Livewire**, enter the server's address and the setup code, then press **Start**.
+4. To add another device, press **Show QR code** on the first one and scan it.
+
+To try local changes to the plugin, `scripts/new-vault.sh <folder>` makes a vault with your own build in it.
 
 To sync a folder without Obsidian, press **Show QR code**, then **Copy link**:
 
@@ -55,7 +52,9 @@ Notes are encrypted on the way to Cloudflare, but not from Cloudflare: the Worke
 
 ## Deploy
 
-Each push to `main` deploys the Worker, if the type check and `npm test` pass. Cloudflare runs the build, so its log is in the Cloudflare dashboard under the Worker's **Deployments**. The plugin is not updated by this: copy it to each device again.
+Each push to `main` deploys the Worker, if the type check and `npm test` pass. Cloudflare runs the build, so its log is in the Cloudflare dashboard under the Worker's **Deployments**. The plugin is released separately.
+
+To release the plugin, raise `version` in `plugin/manifest.json`, commit, and run `scripts/release-plugin.sh`. It goes to [a public repository](https://github.com/aidan-gallagher/obsidian-livewire-plugin) that holds only the built plugin, and BRAT updates it on each device.
 
 To set up a new server, make a key and deploy with it once by hand:
 
@@ -83,5 +82,4 @@ E2E_SERVER=https://obsidian-livewire-e2e.<your subdomain>.workers.dev E2E_SETUP_
 ## Not done yet
 
 - R2, attachments and history
-- Updating the plugin on a phone without copying files
 - Empty folders, and names that differ only in upper and lower case, are not handled

@@ -13,7 +13,7 @@ const PAGE = `<!doctype html>
 <h1>Connect to your vault</h1>
 <ol>
 	<li>In Obsidian, open the vault you want to sync. It can be a new, empty one.</li>
-	<li>Check that the <b>Livewire</b> plugin is installed and turned on.</li>
+	<li>If you don't have the <b>Livewire</b> plugin, install <b>BRAT</b> from Community plugins, then <a href="obsidian://brat?plugin=aidan-gallagher/obsidian-livewire-plugin">add Livewire</a>.</li>
 	<li>Tap the button. Obsidian asks before anything is synced.</li>
 </ol>
 <a class="button" id="open">Open in Obsidian</a>
