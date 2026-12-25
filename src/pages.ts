@@ -7,7 +7,8 @@ const page = (title: string, body: string) => `<!doctype html>
 <meta name="referrer" content="no-referrer">
 <title>${title}</title>
 <style>
-	body { font: 17px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1.25rem; color-scheme: light dark; }
+	:root { color-scheme: light dark; }
+	body { font: 17px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1.25rem; }
 	li { margin: .5rem 0; }
 	a.button { display: block; margin: 1.5rem 0; padding: .9rem; border-radius: .6rem; background: #6d4ad8; color: #fff; text-align: center; text-decoration: none; font-weight: 600; }
 	code { padding: .1rem .35rem; border-radius: .3rem; background: #8883; overflow-wrap: anywhere; }

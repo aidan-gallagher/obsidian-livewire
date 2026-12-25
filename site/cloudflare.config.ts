@@ -5,5 +5,6 @@ export default defineConfig({
 	worker: {
 		name: "obsidian-livewire-site",
 		compatibilityDate: "2026-11-10",
+		assets: { notFoundHandling: "404-page" },
 	},
 });

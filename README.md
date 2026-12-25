@@ -16,7 +16,7 @@ Livewire is an early version. It syncs notes only, without pictures or version h
 4. In **Settings → Livewire**, enter the server's address, and the key as the setup code. Press **Start**.
 5. To add another device, press **Show QR code** and scan it.
 
-[The website](https://obsidian-livewire-site.aidangallagher.workers.dev/#set-up) has each step in detail, and a way to do it from a terminal.
+[The website](https://obsidian-livewire-site.aidangallagher.workers.dev/#set-up) has each step in detail, and a way to do it from a terminal. It also explains [how Livewire works](https://obsidian-livewire-site.aidangallagher.workers.dev/how-it-works).
 
 ## Sync a folder without Obsidian
 
@@ -79,7 +79,7 @@ E2E_SERVER=https://obsidian-livewire-e2e.<your subdomain>.workers.dev E2E_SETUP_
 ```
 
 - **Server:** `npm run deploy`. Each push to `main` also deploys it, if the tests pass.
-- **Website:** `npm run deploy:site`. Each push to `main` that changes `site/` also deploys it.
+- **Website:** `npm install` and `npm run deploy` in `site/`, or `npm run dev` to see changes as you make them. It's built with [Astro](https://astro.build). Each push to `main` that changes `site/` also deploys it.
 - **Plugin:** raise `version` in `manifest.json`, commit, push, and run `scripts/release-plugin.sh`. BRAT then updates it on each device.
 
 ## Not done yet

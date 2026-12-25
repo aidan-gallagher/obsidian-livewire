@@ -1,0 +1,153 @@
+---
+import Copy from "../components/Copy.astro";
+import Demo from "../components/Demo.astro";
+import Shot from "../components/Shot.astro";
+import Page from "../layouts/Page.astro";
+
+const REPO = "aidan-gallagher/obsidian-livewire";
+const COMPARISON = [
+	["See typing as it happens", "Yes", "Yes"],
+	["See the other device's cursor", "Yes", "Yes"],
+	["Edit one note in two places", "Yes", "Yes, and both edits are kept"],
+	["Work offline", "If you turn it on first", "Always"],
+	["What a note is", "A document on Google's servers", "A Markdown file on each device"],
+	["Who runs the server", "Google", "You, on your Cloudflare account"],
+	["Pictures", "Yes", "Not yet"],
+	["Version history", "Yes", "Not yet"],
+	["Share one note with someone", "Yes", "No, each device gets the whole vault"],
+];
+---
+
+<Page
+	title="Livewire: live sync for Obsidian"
+	description="Type a note on your laptop and watch it appear on your phone, like Google Docs. Your notes stay as ordinary files, and sync through a server you own."
+>
+	<div slot="intro" class="wide hero">
+		<h1>Your Obsidian notes, live on every device</h1>
+		<div class="pitch">
+			<p class="lead">Type on your laptop and watch it appear on your phone, like Google Docs. Your notes stay as ordinary files, and sync through a server you own.</p>
+			<p class="actions"><a class="button" href="#set-up">Set it up</a><a class="button quiet" href="/how-it-works">How it works</a></p>
+		</div>
+		<Demo play />
+	</div>
+
+	<section class="wide real">
+		<div>
+			<h2>It's still just Obsidian</h2>
+			<p>Livewire is a plugin, so you keep your themes, folders and shortcuts. The only new thing is a small marker where your other device is typing.</p>
+			<p>Lose your connection and you can carry on. When it's back, <a href="/how-it-works#how-two-edits-fit-together">both sets of edits are merged</a>.</p>
+		</div>
+		<div class="pair">
+			<Shot name="laptop" width={760} alt="Obsidian on a laptop, with a camping list open. A green marker shows where the phone is typing." />
+			<Shot name="phone" width={210} alt="The same camping list in Obsidian on a phone. A green marker shows where the laptop is typing." />
+		</div>
+	</section>
+
+	<section class="wide">
+		<h2>Like Google Docs, but the files are yours</h2>
+		<table class="compare">
+			<thead><tr><td></td><th scope="col">Google Docs</th><th scope="col">Livewire</th></tr></thead>
+			<tbody>
+				{COMPARISON.map(([what, docs, livewire]) => (
+					<tr><th scope="row">{what}</th><td>{docs}</td><td class:list={{ no: /^No/.test(livewire!) }}>{livewire}</td></tr>
+				))}
+			</tbody>
+		</table>
+	</section>
+
+	<section class="wide" id="set-up">
+		<h2>Set it up</h2>
+		<p>You start your own server once, then connect each device to it. You need <a href="https://obsidian.md">Obsidian</a>, plus free <a href="https://dash.cloudflare.com/sign-up">Cloudflare</a> and <a href="https://github.com/signup">GitHub</a> accounts. Cloudflare's free plan covers what Livewire uses, with daily limits.</p>
+		<p class="warning"><b>Livewire is new.</b> Try it on a vault with a few test notes first, and keep a backup of anything you care about.</p>
+
+		<ol class="steps">
+			<li>
+				<div>
+					<h3>Start your server</h3>
+					<p>Press the button and sign in. Keep the settings it suggests. Cloudflare copies Livewire into your GitHub account and puts it online.</p>
+					<p><a class="button" href={`https://deploy.workers.cloudflare.com/?url=https://github.com/${REPO}`}>Deploy to Cloudflare</a></p>
+					<p>When it's done, open your new server's address. It ends in <code>workers.dev</code>. If you see an error, wait a minute and reload.</p>
+				</div>
+			</li>
+			<li>
+				<div>
+					<h3>Give it a key</h3>
+					<p>The page you just opened makes a key and shows you where to put it in Cloudflare. The key is your server's password, so save it in your password manager.</p>
+					<p>Reload the page when you've added the key. It should say <b>Your Livewire server is ready</b>.</p>
+				</div>
+				<Shot name="key" width={420} alt="A new server's page: “Give your server a key”, with a key to copy and four steps for adding it in the Cloudflare dashboard." />
+			</li>
+			<li>
+				<div>
+					<h3>Install the plugin</h3>
+					<p>Livewire isn't in Obsidian's plugin list yet, so another plugin called BRAT installs it.</p>
+					<ol>
+						<li>In Obsidian, open <b>Settings → Community plugins</b>, then install <b>BRAT</b> and turn it on.</li>
+						<li>In BRAT's settings, choose <b>Add beta plugin</b> and enter <Copy text={REPO} /></li>
+					</ol>
+				</div>
+			</li>
+			<li>
+				<div>
+					<h3>Connect your first device</h3>
+					<p>Open <b>Settings → Livewire</b>. Enter your server's address as the <b>Server</b> and your key as the <b>Setup code</b>, then press <b>Start</b>. You're connected when it says <b>Synced</b>.</p>
+				</div>
+				<Shot name="settings" width={560} alt="Livewire's settings, with the server's address and the setup code filled in, next to a Start button." />
+			</li>
+			<li>
+				<div>
+					<h3>Add your phone</h3>
+					<ol>
+						<li>In Obsidian on the phone, make a new, empty vault. Install <b>BRAT</b> and turn it on, as in step 3.</li>
+						<li>On your first device, go to <b>Settings → Livewire</b> and press <b>Show QR code</b>.</li>
+						<li>Scan it with the phone's camera and open the link.</li>
+						<li>On that page, tap <b>add Livewire</b>, then <b>Add plugin</b>.</li>
+						<li>Go back to the page and tap <b>Open in Obsidian</b>, then <b>Sync this vault</b>.</li>
+					</ol>
+					<p>Your notes arrive in a few seconds. Do the same for every other device.</p>
+				</div>
+				<div class="shots">
+					<Shot name="qr" width={340} alt="The first device shows a QR code to scan with the phone's camera." />
+					<Shot name="confirm" width={270} alt="Obsidian on the phone asks whether to sync this vault." />
+				</div>
+			</li>
+		</ol>
+
+		<details>
+			<summary>Set up the server from a terminal instead</summary>
+			<p>This replaces steps 1 and 2. You need Node.js 22.18 or later.</p>
+			<pre><code>{`git clone https://github.com/${REPO}
+cd obsidian-livewire
+npm install
+npx cf auth login
+npm run --silent setup-code
+npm run deploy -- --secrets-file ~/.config/obsidian-livewire/secrets.json`}</code></pre>
+			<p>The fifth command makes your key and prints a setup code. The last one prints your server's address. Use both in step 4.</p>
+		</details>
+	</section>
+
+	<div class="wide notes">
+		<section>
+			<h2>If something goes wrong</h2>
+			<dl>
+				<dt>“Unrecognized URI action: livewire”</dt>
+				<dd>Livewire isn't installed or turned on in the vault that's open. Plugins are separate for each vault. Check <b>Settings → Community plugins</b>.</dd>
+				<dt>“This pairing link was already used or has expired”</dt>
+				<dd>A QR code works once, for ten minutes. Press <b>Show QR code</b> again for a new one.</dd>
+				<dt>A device says “Not connected”</dt>
+				<dd>Scan a new QR code to reconnect it. If Obsidian crashes soon after you connect, it can forget the connection. The notes on the device aren't affected.</dd>
+			</dl>
+			<p>For anything else, <a href={`https://github.com/${REPO}/issues`}>open an issue on GitHub</a>.</p>
+		</section>
+		<section>
+			<h2>Before you rely on it</h2>
+			<ul>
+				<li><b>Only notes sync.</b> Pictures, PDFs and other files stay on the device they're on.</li>
+				<li><b>There's no version history.</b> You can't go back to how a note was yesterday.</li>
+				<li><b>Your server can read your notes.</b> They're encrypted on the way there, but not end to end.</li>
+				<li><b>Your server doesn't update itself.</b> BRAT updates the plugin, but your copy of the server stays as it is until you update it.</li>
+				<li><b>It's had little use so far.</b> Automated tests run it on three copies of Obsidian. In real life it's been used on one laptop and one phone.</li>
+			</ul>
+		</section>
+	</div>
+</Page>

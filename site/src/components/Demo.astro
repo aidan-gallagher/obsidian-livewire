@@ -1,0 +1,64 @@
+---
+/** Two devices that share a note. With `server`, what passes between them is shown as well. */
+interface Props {
+	server?: boolean;
+	/** Types something by itself once it can be seen. */
+	play?: boolean;
+}
+const { server = false, play = false } = Astro.props;
+const DEVICES = ["Laptop", "Phone"];
+---
+
+<div class:list={["demo", { server }]} data-demo data-play={play ? "" : undefined}>
+	{
+		DEVICES.map((name) => (
+			<div class:list={["device", name.toLowerCase()]}>
+				<div class="screen">
+					<div class="bar">
+						<span class="who">{name}</span>
+						{name === "Phone" ? (
+							<button type="button" class="flight" aria-pressed="false">
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z" />
+								</svg>
+								Flight mode
+							</button>
+						) : (
+							<span class="status">Synced</span>
+						)}
+					</div>
+					<div class="note">
+						<div class="ink" aria-hidden="true" />
+						<textarea spellcheck="false" autocomplete="off" autocapitalize="off" aria-label={`The note on the ${name.toLowerCase()}`} />
+					</div>
+				</div>
+			</div>
+		))
+	}
+	<div class="between">
+		{
+			server ? (
+				<div class="log">
+					<p class="who">Your server</p>
+					<ol />
+				</div>
+			) : (
+				<svg class="wire" viewBox="0 0 160 70" aria-hidden="true">
+					<g class="half left">
+						<path d="M0 20C34 20 34 50 66 50" />
+						<path class="plug" d="M64 41h10v18H64zM74 45.500h7M74 54.500h7" />
+					</g>
+					<g class="half right">
+						<path d="M160 20C126 20 126 50 96 50" />
+						<path class="socket" d="M98 39H82v22h16z" />
+					</g>
+					<path class="track" d="M0 20C34 20 34 50 66 50H96C126 50 126 20 160 20" />
+					<circle class="pulse" r="5.500" />
+				</svg>
+			)
+		}
+	</div>
+	<p class="hint" role="status"></p>
+</div>
+
+<script src="../scripts/demo.ts"></script>

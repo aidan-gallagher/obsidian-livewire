@@ -1,0 +1,24 @@
+---
+import type { MarkdownLayoutProps } from "astro";
+import Page from "./Page.astro";
+
+type Props = MarkdownLayoutProps<{ title: string; description: string; lead: string }>;
+const { frontmatter, headings } = Astro.props;
+---
+
+<Page title={`${frontmatter.title} · Livewire`} description={frontmatter.description}>
+	<div slot="intro" class="wide doc-intro">
+		<h1>{frontmatter.title}</h1>
+		<p class="lead">{frontmatter.lead}</p>
+	</div>
+	<div class="wide doc">
+		<nav class="toc" aria-label="On this page">
+			<ul>
+				{headings.filter(({ depth }) => depth === 2).map(({ slug, text }) => <li><a href={`#${slug}`}>{text}</a></li>)}
+			</ul>
+		</nav>
+		<article>
+			<slot />
+		</article>
+	</div>
+</Page>

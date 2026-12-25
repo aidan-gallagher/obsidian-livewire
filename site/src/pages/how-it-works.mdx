@@ -1,0 +1,85 @@
+---
+layout: ../layouts/Doc.astro
+title: How it works
+description: What happens between typing a letter on one device and seeing it on another, how edits merge, and where your notes are kept.
+lead: Every device keeps its own copy of your notes. A small server in the middle passes changes between them.
+---
+
+import Demo from "../components/Demo.astro";
+import Merge from "../components/Merge.astro";
+
+## See it happen
+
+Type in either note. The middle shows what your server receives. Then switch on flight mode, type on both, and switch it off again.
+
+<Demo server play />
+
+The network here is pretend, but the merging is real. This page uses [Yjs](https://github.com/yjs/yjs), the same library as Livewire.
+
+## What happens when you type
+
+1. **You type in Obsidian.** Livewire watches the note you have open, so it doesn't wait for Obsidian to save the file.
+2. **It sends the change, not the note.** It groups whatever you typed in the last twentieth of a second, which is usually a letter or two.
+3. **Your server saves the change,** then passes it to every other device that's connected.
+4. **The other devices add it to their copy.** If the note is open there, you see the letters arrive. If it isn't, Livewire updates the file.
+
+In tests over the internet, the whole trip takes about a tenth of a second.
+
+## How two edits fit together
+
+Many sync tools compare whole files. If a note changed in two places, they have to pick one or give you two copies.
+
+Livewire gives every letter a permanent ID instead. A change doesn't say "at position 5". It says "after this letter", so it still makes sense when other text has moved around it.
+
+<Merge />
+
+Every device ends up with the same text, whatever order the changes arrive in. If two devices replace the same word at the same time, you get both new words side by side. Nothing is lost, but you may need to tidy up.
+
+## Working offline
+
+Every device has the whole vault, so you can read and edit everything without a connection. Livewire keeps your changes on the device. When you're back online, the device and the server each send only what the other is missing.
+
+It also notices edits made while Obsidian was closed, or by another app. It compares the file with the last version it synced, and treats the difference as something you typed.
+
+## Moving and deleting notes
+
+- **Moving or renaming:** every note has a permanent ID, separate from its name. A rename stays a rename, and you can carry on typing in a note while another device moves it.
+- **Deleting:** the note is deleted on your other devices too. Each one follows its own **Deleted files** setting in Obsidian, which normally means the trash.
+- **Editing a note that another device deleted:** the edit wins, and the note comes back.
+- **Two new notes with the same name:** Livewire keeps both. If they're different, one gets "conflict" and the time added to its name.
+- **Lots of notes disappearing at once:** if ten or more notes, and over half the vault, go missing while Livewire isn't watching, it assumes something went wrong with the folder. It puts them back instead of deleting them everywhere.
+
+## Where everything is kept
+
+| Place | What's there |
+| --- | --- |
+| Your vault, on each device | Your notes, as ordinary Markdown files |
+| Obsidian's app data, on each device | The device's login, and a record of what has synced. It's outside the vault, so it doesn't end up in your backups or in git |
+| Your server | The text of each note, recent changes to it, and a list of your devices |
+
+The server runs in your own Cloudflare account. Each vault gets its own [Durable Object](https://developers.cloudflare.com/durable-objects/), which is a small server with its own database. It goes to sleep when nothing is happening.
+
+Livewire has no analytics. The plugin talks to your server and nothing else.
+
+## Who can get in
+
+| What they have | What they can do |
+| --- | --- |
+| Your server's key | Open every vault on the server. Keep it in a password manager |
+| A QR code or pairing link | Connect one device to one vault. It works once, for ten minutes |
+| A device that's connected | Read and change that vault, until you remove the device in **Settings → Livewire** |
+
+A removed device keeps the notes it already has, but gets nothing new.
+
+Your notes are encrypted on their way to the server. They aren't encrypted end to end, so the server itself can read them. That's why you run your own.
+
+## Without Obsidian
+
+A small command called `livewire` syncs an ordinary folder with a vault. You can use it on a server, or to give an AI agent your notes. Each run syncs once and stops. The [readme](https://github.com/aidan-gallagher/obsidian-livewire#sync-a-folder-without-obsidian) shows how.
+
+## Read the code
+
+- [`client/`](https://github.com/aidan-gallagher/obsidian-livewire/tree/main/client) merges edits and handles offline changes, moves and deletions. The plugin and the command share it.
+- [`plugin/`](https://github.com/aidan-gallagher/obsidian-livewire/tree/main/plugin) connects that to Obsidian's editor and settings.
+- [`src/`](https://github.com/aidan-gallagher/obsidian-livewire/tree/main/src) is the server.
+- [`e2e/`](https://github.com/aidan-gallagher/obsidian-livewire/tree/main/e2e) tests it all with three real copies of Obsidian.

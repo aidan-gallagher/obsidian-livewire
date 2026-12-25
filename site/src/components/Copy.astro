@@ -1,0 +1,18 @@
+---
+interface Props {
+	text: string;
+}
+const { text } = Astro.props;
+---
+
+<span class="copy"><code>{text}</code><button type="button">Copy</button></span>
+
+<script>
+	for (const button of document.querySelectorAll<HTMLButtonElement>(".copy button")) {
+		button.addEventListener("click", async () => {
+			await navigator.clipboard.writeText(button.previousElementSibling!.textContent!);
+			button.textContent = "Copied";
+			setTimeout(() => (button.textContent = "Copy"), 2000);
+		});
+	}
+</script>

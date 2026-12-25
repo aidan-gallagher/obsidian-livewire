@@ -1,0 +1,56 @@
+---
+import "../styles/site.css";
+
+interface Props {
+	title: string;
+	description: string;
+}
+const { title, description } = Astro.props;
+const { pathname } = Astro.url;
+const here = pathname.replace(/\.html$/, "");
+const REPO = "https://github.com/aidan-gallagher/obsidian-livewire";
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>{title}</title>
+		<meta name="description" content={description} />
+		<meta name="theme-color" content="#ffc21a" />
+		<link rel="canonical" href={new URL(here === "/index" ? "/" : here, Astro.site)} />
+		<meta property="og:type" content="website" />
+		<meta property="og:title" content={title} />
+		<meta property="og:description" content={description} />
+		<meta property="og:image" content={new URL("/social.png", Astro.site)} />
+		<meta name="twitter:card" content="summary_large_image" />
+		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<link rel="preload" href="/fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin />
+	</head>
+	<body>
+		<a class="skip" href="#main">Skip to the content</a>
+		<div class="live">
+			<header class="top wide">
+				<a class="name" href="/">
+					<svg viewBox="0 0 34 24" aria-hidden="true"><path d="M2 6c11 0 7 13 15 13S21 6 32 6"></path></svg>Livewire
+				</a>
+				<nav aria-label="Main">
+					<a href="/how-it-works" aria-current={here === "/how-it-works" ? "page" : undefined}>How it works</a>
+					<a href="/#set-up">Set it up</a>
+					<a href={REPO}>GitHub</a>
+				</nav>
+			</header>
+			<slot name="intro" />
+		</div>
+		<main id="main">
+			<slot />
+		</main>
+		<footer>
+			<div class="wide">
+				<p>Livewire is free and open source, under the <a href={`${REPO}/blob/main/LICENSE`}>MIT licence</a>.</p>
+				<p>It's an independent project, not made or endorsed by Obsidian, Cloudflare or Google.</p>
+			</div>
+		</footer>
+	</body>
+</html>
