@@ -55,7 +55,9 @@ Notes are encrypted on the way to Cloudflare, but not from Cloudflare: the Worke
 
 ## Deploy
 
-`npm run deploy` deploys the Worker. The first time, make a key and send it along:
+Each push to `main` deploys the Worker, if the type check and `npm test` pass. Cloudflare runs the build, so its log is in the Cloudflare dashboard under the Worker's **Deployments**. The plugin is not updated by this: copy it to each device again.
+
+To set up a new server, make a key and deploy with it once by hand:
 
 ```bash
 npm run --silent setup-code    # makes ~/.config/obsidian-livewire/secrets.json
