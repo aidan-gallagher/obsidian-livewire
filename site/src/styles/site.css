@@ -158,8 +158,8 @@ body:not(:has(#agent:target)) .ways a:first-child, body:has(#agent:target) .ways
 #agent .steps > li::before { background-size: 100% 100%; }
 #agent .steps > li::after { border-color: var(--live); background: var(--live); color: var(--black); }
 
-.warning { margin: 1.5rem 0 3.75rem; padding: 1rem 1.25rem; border-left: 6px solid var(--live); background: var(--tint); }
-.steps { list-style: none; counter-reset: step; margin: 0; padding: 0; }
+.warning { margin: 1.5rem 0 0; padding: 1rem 1.25rem; border-left: 6px solid var(--live); background: var(--tint); }
+.steps { list-style: none; counter-reset: step; margin: 3.5rem 0 0; padding: 0; }
 .steps > li { counter-increment: step; position: relative; display: grid; grid-template-columns: minmax(0, 36rem) minmax(0, 1fr); gap: 1.5rem 3.5rem; align-items: start; padding: 0 0 4rem 4.75rem; }
 /* The wire runs from step to step, and lights up as they are done. */
 .steps > li::before { content: ""; position: absolute; left: 1.3rem; top: 0; bottom: 0; width: .4rem; background: linear-gradient(var(--live) 0 0) no-repeat var(--line); background-size: 100% 0; transition: background-size .6s ease-out; }
