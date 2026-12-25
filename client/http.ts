@@ -1,29 +1,32 @@
-import type { NoteSummary, SyncReply, SyncRequest } from "../src/protocol.ts";
+import { API } from "../src/protocol.ts";
+import type { Call, CallReply, Connection, NoteSummary, SyncReply, SyncRequest } from "../src/protocol.ts";
 import type { Remote } from "./engine.ts";
 
 /** Plain web requests, for one-off syncs from places where a WebSocket may not get through. */
 export class HttpRemote implements Remote {
-	private readonly url: string;
+	private readonly connection: Connection;
 
-	constructor(server: string, vault: string) {
-		this.url = `${server.replace(/\/+$/, "")}/vaults/${vault}`;
+	constructor(connection: Connection) {
+		this.connection = connection;
 	}
 
-	list(): Promise<NoteSummary[]> {
-		return this.request("notes");
+	async list(): Promise<NoteSummary[]> {
+		return (await this.call({ type: "list", request: undefined })) as NoteSummary[];
 	}
 
-	sync(request: SyncRequest): Promise<SyncReply> {
-		return this.request("sync", {
+	async sync(request: SyncRequest): Promise<SyncReply> {
+		return (await this.call({ type: "sync", request })) as SyncReply;
+	}
+
+	private async call(call: Call): Promise<unknown> {
+		const { server, vault, token } = this.connection;
+		const response = await fetch(`${server}${API}/${vault}/call`, {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify(request),
+			headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+			body: JSON.stringify(call),
 		});
-	}
-
-	private async request<T>(path: string, init?: RequestInit): Promise<T> {
-		const response = await fetch(`${this.url}/${path}`, init);
-		if (!response.ok) throw new Error(`Server replied ${response.status}: ${await response.text()}`);
-		return (await response.json()) as T;
+		const reply = (await response.json().catch(() => ({ error: `The server replied ${response.status}` }))) as CallReply;
+		if ("error" in reply) throw new Error(reply.error);
+		return reply.result;
 	}
 }

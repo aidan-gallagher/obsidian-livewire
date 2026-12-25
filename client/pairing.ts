@@ -1,0 +1,51 @@
+import { API } from "../src/protocol.ts";
+import type { Connection } from "../src/protocol.ts";
+
+/** Sends JSON and returns the status and JSON that come back. Obsidian and Node do this differently. */
+export type Post = (url: string, body: unknown) => Promise<{ status: number; json: unknown }>;
+
+export interface Invitation {
+	server: string;
+	vault: string;
+	code: string;
+}
+
+export function invitationLink({ server, vault, code }: Invitation): string {
+	return `${server}/pair#${new URLSearchParams({ vault, code })}`;
+}
+
+export function readInvitation(link: string): Invitation | undefined {
+	if (!URL.canParse(link)) return undefined;
+	const url = new URL(link);
+	const given = new URLSearchParams(url.hash.slice(1));
+	return checkInvitation({ server: url.origin, vault: given.get("vault") ?? "", code: given.get("code") ?? "" });
+}
+
+export function checkInvitation({ server, vault, code }: Partial<Invitation>): Invitation | undefined {
+	if (!server || !vault || !code || !URL.canParse(server)) return undefined;
+	return { server: cleanServer(server), vault, code };
+}
+
+export async function joinVault(post: Post, { server, vault, code }: Invitation, device: string): Promise<Connection> {
+	return await connect(post, server, `${API}/${encodeURIComponent(vault)}/join`, { code, device });
+}
+
+/** Makes a new, empty vault on the server, with this as its first device. */
+export async function createVault(post: Post, server: string, setupCode: string, device: string): Promise<Connection> {
+	return await connect(post, cleanServer(server), API, { code: setupCode, device });
+}
+
+async function connect(post: Post, server: string, path: string, body: unknown): Promise<Connection> {
+	const { status, json } = await post(server + path, body);
+	const { vault, token, error } = json as { vault?: string; token?: string; error?: string };
+	if (!vault || !token) throw new Error(error ?? `The server replied ${status}`);
+	return { server, vault, token };
+}
+
+/** Tokens and notes must not cross the internet unencrypted. */
+function cleanServer(server: string): string {
+	const url = new URL(server);
+	const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+	if (url.protocol !== "https:" && !(local && url.protocol === "http:")) throw new Error("The server's address has to start with https://");
+	return url.origin;
+}

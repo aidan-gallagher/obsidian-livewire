@@ -32,13 +32,45 @@ export interface SyncReply {
 	taken?: string;
 }
 
-export type ClientMessage =
-	| { type: "list"; id: number }
-	| { type: "sync"; id: number; request: SyncRequest }
-	| { type: "cursor"; note: string; update: string };
+/** What a device needs to reach its vault. The token is secret. */
+export interface Connection {
+	server: string;
+	vault: string;
+	token: string;
+}
+
+export interface Device {
+	id: string;
+	name: string;
+	/** Milliseconds since 1970. */
+	added: number;
+	seen: number;
+}
+
+/** Each kind of request a device can make, with what it sends and what it gets back. */
+export interface Calls {
+	list: { request: undefined; result: NoteSummary[] };
+	sync: { request: SyncRequest; result: SyncReply };
+	/** Makes a code that lets one more device join, once, within ten minutes. */
+	invite: { request: undefined; result: string };
+	devices: { request: undefined; result: Device[] };
+	removeDevice: { request: string; result: null };
+}
+
+export type Call = { [Type in keyof Calls]: { type: Type; request: Calls[Type]["request"] } }[keyof Calls];
+export type CallReply = { result: unknown } | { error: string };
+
+/** Changes when old plugins can no longer talk to the server. */
+export const API = "/v1/vaults";
+/** Offered along with the token when opening a WebSocket, because browsers cannot send an Authorization header with one. */
+export const SOCKET_PROTOCOL = "live-vault-sync";
+/** The code a WebSocket is closed with when its device is removed. */
+export const REMOVED = 4001;
+
+export type ClientMessage = { type: "call"; id: number; call: Call } | { type: "cursor"; note: string; update: string };
 
 export type ServerMessage =
-	| { type: "reply"; id: number; result?: unknown; error?: string }
+	| { type: "reply"; id: number; reply: CallReply }
 	/** Without an `update`, more than the text changed and the note has to be synced. */
 	| { type: "update"; note: string; version: number; update: string | null }
 	| { type: "cursor"; note: string; update: string };

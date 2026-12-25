@@ -1,0 +1,85 @@
+import { describe, expect, inject, it } from "vitest";
+
+import { createVault, invitationLink, joinVault, readInvitation } from "../client/pairing.ts";
+import { Auth } from "../src/auth.ts";
+import { API } from "../src/protocol.ts";
+import type { Connection, Device as DeviceSummary } from "../src/protocol.ts";
+import { Device, until } from "./device.ts";
+import { SERVER_KEY } from "./server.ts";
+import { call, invite, newVault, post } from "./vault.ts";
+
+const list = { type: "list", request: undefined } as const;
+const devices = async (connection: Connection) =>
+	((await call(connection, { type: "devices", request: undefined })).reply as { result: DeviceSummary[] }).result;
+
+describe("starting a vault", () => {
+	it("needs the setup code", async () => {
+		const server = inject("server");
+		await expect(createVault(post, server, "wrong", "Laptop")).rejects.toThrow("setup code is wrong");
+		const forged = await new Auth("x".repeat(40)).setupCode();
+		await expect(createVault(post, server, forged, "Laptop")).rejects.toThrow("setup code is wrong");
+	});
+});
+
+describe("pairing", () => {
+	it("connects a device through a link, which works once", async () => {
+		const laptop = await newVault();
+		const link = invitationLink({ ...laptop, code: await invite(laptop) });
+		const invitation = readInvitation(link)!;
+		const phone = await joinVault(post, invitation, "Phone");
+		expect((await call(phone, list)).status).toBe(200);
+		expect((await devices(phone)).map((device) => device.name)).toEqual(["First device", "Phone"]);
+		await expect(joinVault(post, invitation, "Thief")).rejects.toThrow("already used or has expired");
+	});
+
+	it("refuses codes that are made up, changed, expired or for another vault", async () => {
+		const [one, two] = [await newVault(), await newVault()];
+		const code = await invite(one);
+		const [id, expires, signature] = code.split(".");
+		const auth = new Auth(SERVER_KEY);
+		const longer = `${id}.${Number(expires) + 1000}.${signature}`;
+		for (const [vault, wrong] of [[one.vault, "a.b.c"], [one.vault, ""], [one.vault, longer], [two.vault, code], [one.vault, await auth.setupCode()]]) {
+			await expect(joinVault(post, { server: one.server, vault: vault!, code: wrong! }, "Thief")).rejects.toThrow("already used or has expired");
+		}
+		expect((await devices(one)).length).toBe(1);
+	});
+
+	it("does not send tokens over an unencrypted connection", () => {
+		expect(() => readInvitation("http://example.com/pair#vault=a&code=b")).toThrow("https://");
+	});
+});
+
+describe("access", () => {
+	it("is refused without a valid token for that vault", async () => {
+		const [one, two] = [await newVault(), await newVault()];
+		expect((await call({ ...one, token: "" }, list)).status).toBe(401);
+		for (const token of ["a.b", two.token, `${one.token}x`, one.token.replace(/^./, (c) => (c === "a" ? "b" : "a"))]) {
+			expect((await call({ ...one, token }, list)).status).toBe(401);
+			const device = new Device({ ...one, token });
+			device.online().catch(() => {});
+			await until(() => device.removed);
+		}
+	});
+
+	it("ends at once for a device that is removed, even while connected", async () => {
+		const laptop = await newVault();
+		const phone = await joinVault(post, { ...laptop, code: await invite(laptop) }, "Phone");
+		const connected = new Device(phone, { "a.md": "text" });
+		await connected.online();
+
+		const id = (await devices(laptop)).find((device) => device.name === "Phone")!.id;
+		await call(laptop, { type: "removeDevice", request: id });
+		await until(() => connected.removed);
+		expect((await call(phone, list)).status).toBe(401);
+		expect((await call(laptop, list)).status).toBe(200);
+		expect(connected.files.get("a.md")).toBe("text");
+	});
+
+	it("is not given by the address alone", async () => {
+		const { server, vault } = await newVault();
+		for (const path of ["", "/live", "/call", "/list", "/devices"]) {
+			const response = await fetch(`${server}${API}/${vault}${path}`);
+			expect(response.status).toBeGreaterThanOrEqual(400);
+		}
+	});
+});

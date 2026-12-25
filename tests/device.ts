@@ -1,9 +1,8 @@
-import { inject } from "vitest";
-
 import { Engine } from "../client/engine.ts";
 import type { Files, Remote, Store } from "../client/engine.ts";
 import { LiveRemote } from "../client/live.ts";
 import type { Note, NoteRecord } from "../client/note.ts";
+import type { Connection } from "../src/protocol.ts";
 
 /** A stand-in for Obsidian on one device: files in memory, change events after every write, and a live connection. */
 export class Device {
@@ -11,19 +10,18 @@ export class Device {
 	readonly trash = new Map<string, string>();
 	readonly errors: string[] = [];
 	storeDelayMs = 0;
+	removed = false;
 	/** The files shown in editors. Like in Obsidian, an editor follows its file when that moves. */
 	private readonly editors: { path: string }[] = [];
 	private readonly records = new Map<string, NoteRecord>();
-	private readonly vault: string;
-	private readonly server: string;
+	private readonly connection: Connection;
 	private engine!: Engine;
 	private live!: LiveRemote;
 	private started!: Promise<void>;
 	private connected = Promise.withResolvers<void>();
 
-	constructor(vault: string, files: Record<string, string> = {}, server = inject("server")) {
-		this.vault = vault;
-		this.server = server;
+	constructor(connection: Connection, files: Record<string, string> = {}) {
+		this.connection = connection;
 		for (const [path, text] of Object.entries(files)) this.files.set(path, text);
 		this.restart();
 	}
@@ -31,11 +29,12 @@ export class Device {
 	/** Starts again with only what was stored, like closing and reopening the app. */
 	restart(): void {
 		this.live?.close();
-		this.live = new LiveRemote(this.server, this.vault, {
+		this.live = new LiveRemote(this.connection, {
 			onConnected: () => this.connected.resolve(),
 			onDisconnected: () => (this.connected = Promise.withResolvers<void>()),
 			onUpdate: (note, version, update) => void this.engine.receive(note, version, update),
 			onCursor: () => {},
+			onRemoved: () => (this.removed = true),
 		});
 		this.engine = this.createEngine(this.live);
 		this.started = this.engine.start();

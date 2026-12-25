@@ -5,22 +5,37 @@ import { rename as fsRename, mkdir, mkdtemp, readFile, rm, writeFile } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { chromium } from "playwright-core";
+import type { Browser } from "playwright-core";
 
+import { invitationLink } from "../client/pairing.ts";
+import { Auth } from "../src/auth.ts";
 import { ObsidianApp, retry } from "./app.ts";
 
-const SERVER = "http://127.0.0.1:8790";
-const VAULT = `e2e-${Date.now()}`;
+/** Set both to test a deployed server. Without them, one is started here. */
+const { E2E_SERVER, E2E_SETUP_CODE } = process.env;
+const SERVER = E2E_SERVER ?? "http://127.0.0.1:8790";
+const SERVER_KEY = "only-for-tests-0123456789-0123456789";
+const setupCode = E2E_SETUP_CODE ?? (await new Auth(SERVER_KEY).setupCode());
 const root = await mkdtemp(join(tmpdir(), "e2e-"));
 const shots = "e2e/screenshots";
 const run = promisify(execFile);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-let server: ChildProcess;
+let server: ChildProcess | undefined;
 async function startServer(): Promise<void> {
-	server = spawn("node_modules/.bin/vite", ["--port", "8790", "--host", "127.0.0.1"], { stdio: "ignore", detached: true });
-	await retry(async () => assert.ok((await fetch(`${SERVER}/vaults/${VAULT}/notes`)).ok));
+	if (!E2E_SERVER) {
+		const env = { ...process.env, SERVER_KEY, CLOUDFLARE_INCLUDE_PROCESS_ENV: "true" };
+		server = spawn("node_modules/.bin/vite", ["--port", "8790", "--host", "127.0.0.1"], { stdio: "ignore", detached: true, env });
+	}
+	await retry(async () => assert.ok((await fetch(`${SERVER}/pair`)).ok));
 }
-const stopServer = () => process.kill(-server.pid!, "SIGKILL");
+const stopServer = () => server && process.kill(-server.pid!, "SIGKILL");
+/** Cuts every app off, or lets them connect again. */
+async function online(on: boolean): Promise<void> {
+	if (!E2E_SERVER) return on ? await startServer() : void stopServer();
+	for (const app of apps) await app.setOnline(on);
+}
 const only = process.argv[2];
 
 let failures = 0;
@@ -28,7 +43,7 @@ let failures = 0;
 const CHECK_TIMEOUT_MS = 60_000;
 
 async function check(name: string, work: () => Promise<string | void>): Promise<void> {
-	if (only && !name.includes("copies") && !name.includes(only)) return;
+	if (only && !name.includes("pairing") && !name.includes(only)) return;
 	try {
 		const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Took too long")), CHECK_TIMEOUT_MS).unref());
 		const detail = await Promise.race([work(), timeout]);
@@ -45,6 +60,8 @@ const laptop = new ObsidianApp(root, "Laptop", 9301);
 const phone = new ObsidianApp(root, "Phone", 9302);
 const tablet = new ObsidianApp(root, "Tablet", 9303);
 const apps = [laptop, phone, tablet];
+
+let browser: Browser | undefined;
 
 const allSaved = (path: string, text: string) =>
 	retry(async () => {
@@ -64,16 +81,59 @@ await phone.create({});
 await tablet.create({});
 await Promise.all(apps.map((app) => app.start()));
 
-await check(`copies ${Object.keys(notes).length} notes to two empty devices`, async () => {
-	await laptop.connect(SERVER, VAULT);
-	await retry(async () => assert.equal(await laptop.status(), "Synced"));
+await check("starting a vault, then pairing by QR code, works through the screens", async () => {
+	for (const app of apps) await app.enable();
+	await laptop.openSettings();
+	await laptop.fill("Server", SERVER);
+	await laptop.fill("Setup code", "wrong");
+	await laptop.press("Start");
+	await laptop.see("The setup code is wrong");
+	await laptop.fill("Setup code", setupCode);
+	await laptop.press("Start");
+	await laptop.setting("Status: Synced");
+
+	// Read off the screen, like a phone's camera does.
+	await laptop.press("Show QR code");
+	const qrCode = await laptop.find((page) => page.getByAltText("Pairing QR code"));
+	await qrCode.page().screenshot({ path: `${shots}/qr-laptop.png` });
+	const link = (await run("zbarimg", ["--quiet", "--raw", `${shots}/qr-laptop.png`])).stdout.trim();
+
+	// The page the phone's browser shows, and the button on it.
+	browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"] });
+	const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+	await page.goto(link);
+	await page.screenshot({ path: `${shots}/pair-page.png` });
+	const obsidianLink = (await page.getByRole("link", { name: "Open in Obsidian" }).getAttribute("href"))!;
+
+	await phone.openLink(obsidianLink);
+	const question = await phone.see("will be shared with");
+	await question.page().screenshot({ path: `${shots}/confirm-phone.png` });
 	const began = Date.now();
-	await Promise.all([phone.connect(SERVER, VAULT), tablet.connect(SERVER, VAULT)]);
-	for (const app of [phone, tablet]) {
-		await retry(async () => assert.equal(await app.status(), "Synced"));
-		assert.deepEqual(await app.files(), notes);
-	}
-	return `${Date.now() - began} ms`;
+	await phone.press("Sync this vault");
+	await retry(async () => assert.equal(await phone.status(), "Synced"), 60_000);
+	const took = Date.now() - began;
+	assert.deepEqual(await phone.files(), notes);
+
+	await tablet.openLink(obsidianLink);
+	await tablet.press("Sync this vault");
+	await tablet.see("already used or has expired");
+	await tablet.press("Cancel");
+	assert.equal(await tablet.status(), "Not connected");
+	return `the phone got ${Object.keys(notes).length} notes in ${took} ms`;
+});
+
+await check("pairing by pasting the link works too", async () => {
+	const { connection } = await laptop.settings();
+	await tablet.openSettings();
+	await tablet.fill("Connect to a vault", invitationLink({ ...connection!, code: await laptop.invite() }));
+	await tablet.press("Connect");
+	await tablet.press("Sync this vault");
+	const status = await tablet.setting("Status: Synced", 60_000);
+	assert.deepEqual(await tablet.files(), notes);
+	await tablet.setting("Laptop");
+	await tablet.setting("Phone");
+	await status.page().screenshot({ path: `${shots}/devices-tablet.png` });
+	for (const app of apps) await app.closeSettings();
 });
 
 await check("typing appears live in another window", async () => {
@@ -170,7 +230,7 @@ await check("the same note in two panes does not duplicate typing", async () => 
 
 await check("offline edits on two devices merge after reconnecting", async () => {
 	await openLive("offline.md", laptop, phone);
-	stopServer();
+	await online(false);
 	for (const app of apps) await retry(async () => assert.equal(await app.status(), "Offline"));
 	await laptop.cursorAfter("first line");
 	await laptop.type(" offline laptop");
@@ -181,7 +241,7 @@ await check("offline edits on two devices merge after reconnecting", async () =>
 	assert.equal(await laptop.read("offline.md"), "first line offline laptop\n\nmiddle line\n\nlast line\n");
 	assert.equal(await phone.read("offline.md"), "first line\n\nmiddle line\n\nlast line offline phone\n");
 	assert.equal(Object.keys(await phone.files()).length, Object.keys(notes).length + 1);
-	await startServer();
+	await online(true);
 	await allSaved("offline.md", "first line offline laptop\n\nmiddle line\n\nlast line offline phone\n");
 	await allSaved("Made offline.md", "hello");
 	return "all files stayed readable on disk";
@@ -323,18 +383,21 @@ await check("deleting a note removes it everywhere, and keeps it in the trash", 
 });
 
 await check("an offline edit beats a deletion", async () => {
-	stopServer();
+	await online(false);
 	for (const app of apps) await retry(async () => assert.equal(await app.status(), "Offline"));
 	await remove(laptop, "contested.md");
 	await phone.write("contested.md", "first line\n\nedited offline\n");
 	await sleep(1500);
-	await startServer();
+	await online(true);
 	await allSaved("contested.md", "first line\n\nedited offline\n");
 });
 
 await check("the command-line tool syncs both ways with Obsidian", async () => {
 	const folder = join(root, "muse");
-	const sync = () => run("node", ["dist/notes-sync.mjs", folder, "--server", SERVER, "--vault", VAULT]);
+	const { connection } = await laptop.settings();
+	const link = invitationLink({ ...connection!, code: await laptop.invite() });
+	await run("node", ["dist/notes-sync.mjs", "pair", folder, link, "--name", "Muse"]);
+	const sync = () => run("node", ["dist/notes-sync.mjs", "sync", folder]);
 	await sync();
 	await openLive("live.md", laptop, phone);
 	const before = await readFile(join(folder, "live.md"), "utf8");
@@ -361,7 +424,20 @@ await check("every device holds identical files, with no conflict copies", async
 	return `${Object.keys(all[0]!).length} files`;
 });
 
+await check("removing a device cuts it off, and leaves its notes", async () => {
+	const before = await phone.files();
+	await laptop.openSettings();
+	await (await laptop.setting("Phone")).getByRole("button", { name: "Remove" }).click();
+	await phone.see("This device was removed from the vault");
+	assert.equal(await phone.status(), "Not connected");
+	await laptop.closeSettings();
+	await laptop.write("after.md", "secret");
+	await retry(async () => assert.equal(await tablet.read("after.md"), "secret"));
+	assert.deepEqual(await phone.files(), before);
+});
+
 await Promise.all(apps.map((app) => app.quit().catch(() => {})));
+await browser?.close();
 stopServer();
 console.log(failures ? `${failures} failed` : "All passed");
 process.exit(failures ? 1 : 0);

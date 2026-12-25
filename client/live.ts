@@ -1,14 +1,15 @@
-import type { ClientMessage, NoteSummary, ServerMessage, SyncReply, SyncRequest } from "../src/protocol.ts";
+import { API, REMOVED, SOCKET_PROTOCOL } from "../src/protocol.ts";
+import type { Call, Calls, ClientMessage, Connection, NoteSummary, ServerMessage, SyncReply, SyncRequest } from "../src/protocol.ts";
 import type { Remote } from "./engine.ts";
 
 export interface LiveHandlers {
 	onConnected(): void;
 	onDisconnected(): void;
+	/** The server no longer accepts this device. The connection is not tried again. */
+	onRemoved(): void;
 	onUpdate(note: string, version: number, update: string | null): void;
 	onCursor(note: string, update: string): void;
 }
-
-type Request = { type: "list" } | { type: "sync"; request: SyncRequest };
 
 const TIMEOUT_MS = 10_000;
 const PING_MS = 20_000;
@@ -17,6 +18,7 @@ const MAX_RETRY_MS = 30_000;
 /** A connection that stays open, and reopens itself, so edits arrive as they are made. */
 export class LiveRemote implements Remote {
 	private readonly url: string;
+	private readonly token: string;
 	private readonly handlers: LiveHandlers;
 	private readonly waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
 	private socket: WebSocket | undefined;
@@ -26,14 +28,15 @@ export class LiveRemote implements Remote {
 	private pingTimer: ReturnType<typeof setInterval> | undefined;
 	private heardAt = 0;
 
-	constructor(server: string, vault: string, handlers: LiveHandlers) {
-		this.url = `${server.replace(/^http/, "ws").replace(/\/+$/, "")}/vaults/${vault}/live`;
+	constructor({ server, vault, token }: Connection, handlers: LiveHandlers) {
+		this.url = `${server.replace(/^http/, "ws")}${API}/${vault}/live`;
+		this.token = token;
 		this.handlers = handlers;
 	}
 
 	connect(): void {
 		this.close();
-		const socket = new WebSocket(this.url);
+		const socket = new WebSocket(this.url, [SOCKET_PROTOCOL, this.token]);
 		this.socket = socket;
 		socket.addEventListener("open", () => {
 			if (this.socket !== socket) return;
@@ -46,9 +49,10 @@ export class LiveRemote implements Remote {
 			this.heardAt = Date.now();
 			if (this.socket === socket && event.data !== "pong") this.receive(JSON.parse(String(event.data)) as ServerMessage);
 		});
-		socket.addEventListener("close", () => {
+		socket.addEventListener("close", ({ code }) => {
 			if (this.socket !== socket) return;
 			this.close();
+			if (code === REMOVED) return this.handlers.onRemoved();
 			this.retryTimer = setTimeout(() => this.connect(), this.retryMs);
 			this.retryMs = Math.min(this.retryMs * 2, MAX_RETRY_MS);
 		});
@@ -67,31 +71,31 @@ export class LiveRemote implements Remote {
 	}
 
 	list(): Promise<NoteSummary[]> {
-		return this.request({ type: "list" });
+		return this.call("list", undefined);
 	}
 
 	sync(request: SyncRequest): Promise<SyncReply> {
-		return this.request({ type: "sync", request });
+		return this.call("sync", request);
 	}
 
 	sendCursor(note: string, update: string): void {
 		if (this.socket?.readyState === WebSocket.OPEN) this.send({ type: "cursor", note, update });
 	}
 
-	private request<T>(body: Request): Promise<T> {
+	call<Type extends keyof Calls>(type: Type, request: Calls[Type]["request"]): Promise<Calls[Type]["result"]> {
 		if (this.socket?.readyState !== WebSocket.OPEN) return Promise.reject(new Error("Not connected"));
 		const id = this.nextId++;
-		return new Promise<T>((resolve, reject) => {
+		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => this.waiting.get(id)?.reject(new Error("The server did not reply")), TIMEOUT_MS);
 			const finish = () => {
 				clearTimeout(timer);
 				this.waiting.delete(id);
 			};
 			this.waiting.set(id, {
-				resolve: (value) => (finish(), resolve(value as T)),
+				resolve: (value) => (finish(), resolve(value as Calls[Type]["result"])),
 				reject: (error) => (finish(), reject(error)),
 			});
-			this.send({ ...body, id });
+			this.send({ type: "call", id, call: { type, request } as Call });
 		});
 	}
 
@@ -110,10 +114,10 @@ export class LiveRemote implements Remote {
 			this.handlers.onUpdate(message.note, message.version, message.update);
 		} else if (message.type === "cursor") {
 			this.handlers.onCursor(message.note, message.update);
-		} else if (message.error !== undefined) {
-			this.waiting.get(message.id)?.reject(new Error(message.error));
+		} else if ("error" in message.reply) {
+			this.waiting.get(message.id)?.reject(new Error(message.reply.error));
 		} else {
-			this.waiting.get(message.id)?.resolve(message.result);
+			this.waiting.get(message.id)?.resolve(message.reply.result);
 		}
 	}
 }

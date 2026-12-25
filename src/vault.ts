@@ -2,33 +2,121 @@ import { DurableObject } from "cloudflare:workers";
 import { fromBase64, toBase64 } from "lib0/buffer";
 import * as Y from "yjs";
 
-import { isSyncable, withSuffix } from "./protocol.ts";
-import type { ClientMessage, NoteSummary, ServerMessage, SyncReply, SyncRequest } from "./protocol.ts";
+import { Auth } from "./auth.ts";
+import { isSyncable, REMOVED, SOCKET_PROTOCOL, withSuffix } from "./protocol.ts";
+import type { Call, CallReply, ClientMessage, Device, NoteSummary, ServerMessage, SyncReply, SyncRequest } from "./protocol.ts";
 
 const COMPACT_EVERY = 100;
+const SEEN_EVERY_MS = 60_000;
 
 type NoteRow = { id: string; path: string; version: number; deleted: number };
 
-export class Vault extends DurableObject {
+/** One vault: its notes and the devices that may open it. Callers have to check a device's token first. */
+export class Vault extends DurableObject<Cloudflare.Env> {
+	private readonly auth: Auth;
+
 	constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
 		super(ctx, env);
+		this.auth = new Auth(env.SERVER_KEY);
 		ctx.storage.sql.exec(`
 			CREATE TABLE IF NOT EXISTS notes (
 				id TEXT PRIMARY KEY, path TEXT NOT NULL, version INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, state BLOB
 			);
 			CREATE UNIQUE INDEX IF NOT EXISTS paths ON notes (path) WHERE deleted = 0;
+			CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, added INTEGER NOT NULL, seen INTEGER NOT NULL);
+			CREATE TABLE IF NOT EXISTS used_invites (id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
 			CREATE TABLE IF NOT EXISTS updates (id TEXT, version INTEGER, data BLOB NOT NULL, PRIMARY KEY (id, version)) WITHOUT ROWID;
 		`);
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 	}
 
+	addDevice(name: string): string {
+		const id = crypto.randomUUID();
+		const now = Date.now();
+		this.ctx.storage.sql.exec("INSERT INTO devices VALUES (?, ?, ?, ?)", id, name, now, now);
+		return id;
+	}
+
+	/** Adds a device by invitation. Returns undefined if the invitation was used before. */
+	join(invite: { id: string; expires: number }, name: string): string | undefined {
+		const { sql } = this.ctx.storage;
+		sql.exec("DELETE FROM used_invites WHERE expires < ?", Date.now());
+		const { rowsWritten } = sql.exec("INSERT OR IGNORE INTO used_invites VALUES (?, ?)", invite.id, invite.expires);
+		return rowsWritten > 0 ? this.addDevice(name) : undefined;
+	}
+
+	/** Returns undefined if the device was removed. */
+	async call(device: string, call: Call): Promise<CallReply | undefined> {
+		return this.see(device) ? await this.answer(call) : undefined;
+	}
+
+	/** Opens a live connection for the device in the `Device` header. */
+	override fetch(request: Request): Response {
+		const device = request.headers.get("Device") ?? "";
+		if (!this.see(device)) return new Response("This device was removed", { status: 401 });
+		const pair = new WebSocketPair();
+		this.ctx.acceptWebSocket(pair[1], [device]);
+		return new Response(null, { status: 101, webSocket: pair[0], headers: { "Sec-WebSocket-Protocol": SOCKET_PROTOCOL } });
+	}
+
+	override async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
+		const message = JSON.parse(String(data)) as ClientMessage;
+		if (message.type === "cursor") {
+			this.broadcast({ type: "cursor", note: message.note, update: message.update }, socket);
+			return;
+		}
+		const reply: ServerMessage = { type: "reply", id: message.id, reply: await this.answer(message.call, socket) };
+		if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(reply));
+	}
+
+	private async answer(call: Call, sender?: WebSocket): Promise<CallReply> {
+		try {
+			switch (call.type) {
+				case "list":
+					return { result: this.list() };
+				case "sync":
+					return { result: this.sync(call.request, sender) };
+				case "invite":
+					return { result: await this.auth.invite(this.ctx.id.name!) };
+				case "devices":
+					return { result: this.devices() };
+				case "removeDevice":
+					this.removeDevice(call.request);
+					return { result: null };
+				default:
+					return { error: "The server does not know this request" };
+			}
+		} catch (error) {
+			return { error: String(error) };
+		}
+	}
+
+	/** Notes that a device is in use. Returns false if it was removed. */
+	private see(device: string): boolean {
+		const { sql } = this.ctx.storage;
+		const [found] = sql.exec<{ seen: number }>("SELECT seen FROM devices WHERE id = ?", device);
+		const now = Date.now();
+		if (found && now - found.seen > SEEN_EVERY_MS) sql.exec("UPDATE devices SET seen = ? WHERE id = ?", now, device);
+		return found !== undefined;
+	}
+
+	private devices(): Device[] {
+		type Row = { id: string; name: string; added: number; seen: number };
+		return [...this.ctx.storage.sql.exec<Row>("SELECT id, name, added, seen FROM devices ORDER BY added")];
+	}
+
+	private removeDevice(id: string): void {
+		this.ctx.storage.sql.exec("DELETE FROM devices WHERE id = ?", id);
+		for (const socket of this.ctx.getWebSockets(id)) socket.close(REMOVED, "This device was removed");
+	}
+
 	/** Includes deleted notes, so devices that were offline find out. */
-	list(): NoteSummary[] {
+	private list(): NoteSummary[] {
 		const rows = this.ctx.storage.sql.exec<NoteRow>("SELECT id, path, version, deleted FROM notes");
 		return [...rows].map((row) => ({ ...row, deleted: row.deleted === 1 }));
 	}
 
-	sync(request: SyncRequest, sender?: WebSocket): SyncReply {
+	private sync(request: SyncRequest, sender?: WebSocket): SyncReply {
 		const { id, update } = request;
 		if (!/^[\w-]{1,64}$/.test(id)) throw new Error("Invalid note ID");
 		if (request.path !== undefined && !isSyncable(request.path)) throw new Error(`Cannot sync path: ${request.path}`);
@@ -76,29 +164,6 @@ export class Vault extends DurableObject {
 			update: toBase64(request.vector ? Y.diffUpdate(state, fromBase64(request.vector)) : state),
 			vector: toBase64(Y.encodeStateVectorFromUpdate(state)),
 		};
-	}
-
-	override fetch(): Response {
-		const pair = new WebSocketPair();
-		this.ctx.acceptWebSocket(pair[1]);
-		return new Response(null, { status: 101, webSocket: pair[0] });
-	}
-
-	override webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): void {
-		const message = JSON.parse(String(data)) as ClientMessage;
-		if (message.type === "cursor") {
-			this.broadcast(message, socket);
-			return;
-		}
-
-		let reply: ServerMessage;
-		try {
-			const result = message.type === "list" ? this.list() : this.sync(message.request, socket);
-			reply = { type: "reply", id: message.id, result };
-		} catch (error) {
-			reply = { type: "reply", id: message.id, error: String(error) };
-		}
-		socket.send(JSON.stringify(reply));
 	}
 
 	private noteAt(path: string, except = ""): string | undefined {

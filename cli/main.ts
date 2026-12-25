@@ -9,9 +9,16 @@ import { Engine } from "../client/engine.ts";
 import type { Files, Store } from "../client/engine.ts";
 import { HttpRemote } from "../client/http.ts";
 import type { NoteRecord } from "../client/note.ts";
+import { joinVault, readInvitation } from "../client/pairing.ts";
+import type { Post } from "../client/pairing.ts";
+import type { Connection } from "../src/protocol.ts";
 
-const USAGE = "Usage: notes-sync <folder> --server <url> --vault <name>";
+const USAGE = `Usage:
+  notes-sync pair <folder> <link> [--name <device name>]   Connect a folder, using a pairing link from another device
+  notes-sync sync <folder>                                 Send and fetch changes, then exit`;
+/** Holds the folder's token and sync state. Never synced, because its name starts with a dot. */
 const STATE_FOLDER = ".notes-sync";
+const CONNECTION_FILE = "connection.json";
 
 async function readOrNull(file: string): Promise<string | null> {
 	try {
@@ -92,28 +99,50 @@ function folderStore(root: string): Store {
 	};
 }
 
-const { positionals, values } = parseArgs({
-	allowPositionals: true,
-	options: { server: { type: "string" }, vault: { type: "string" } },
-});
-const [folder] = positionals;
-if (!folder || !values.server || !values.vault) {
-	console.error(USAGE);
-	process.exit(2);
+const post: Post = async (url, body) => {
+	const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+	return { status: response.status, json: await response.json().catch(() => ({})) };
+};
+
+async function pair(root: string, link: string, name: string): Promise<void> {
+	const invitation = readInvitation(link);
+	if (!invitation) throw new Error("That is not a pairing link");
+	const connection = await joinVault(post, invitation, name);
+	await mkdir(join(root, STATE_FOLDER), { recursive: true });
+	// Keeps the token out of git, if the folder is in a repository.
+	await writeFile(join(root, STATE_FOLDER, ".gitignore"), "*\n");
+	await rm(join(root, STATE_FOLDER, "notes"), { recursive: true, force: true });
+	await writeFile(join(root, STATE_FOLDER, CONNECTION_FILE), JSON.stringify(connection), { mode: 0o600 });
+	console.log(`Connected ${root}. Run "notes-sync sync" to fetch the notes.`);
 }
 
-const root = resolve(folder);
-await mkdir(root, { recursive: true });
-const engine = new Engine({
-	files: folderFiles(root),
-	store: folderStore(root),
-	remote: new HttpRemote(values.server, values.vault),
-	onError(path, error) {
-		console.error(`${path}: ${String(error)}`);
-		process.exitCode = 1;
-	},
-});
-await engine.start();
-await engine.syncAll();
-await engine.settled();
-console.log(process.exitCode ? "Finished with errors" : "Synced");
+async function sync(root: string): Promise<void> {
+	const saved = await readOrNull(join(root, STATE_FOLDER, CONNECTION_FILE));
+	if (saved === null) throw new Error(`${root} is not connected yet. Run "notes-sync pair" first`);
+	let failed = 0;
+	const engine = new Engine({
+		files: folderFiles(root),
+		store: folderStore(root),
+		remote: new HttpRemote(JSON.parse(saved) as Connection),
+		onError(path, error) {
+			console.error(`${path}: ${String(error)}`);
+			failed++;
+		},
+	});
+	await engine.start();
+	await engine.syncAll();
+	await engine.settled();
+	if (failed) throw new Error(`${failed} notes were not synced`);
+	console.log("Synced");
+}
+
+const { positionals, values } = parseArgs({ allowPositionals: true, options: { name: { type: "string", default: "Command line" } } });
+const [command, folder, link] = positionals;
+try {
+	if (command === "pair" && folder && link) await pair(resolve(folder), link, values.name);
+	else if (command === "sync" && folder) await sync(resolve(folder));
+	else throw new Error(USAGE);
+} catch (error) {
+	console.error(error instanceof Error ? error.message : error);
+	process.exitCode = 1;
+}

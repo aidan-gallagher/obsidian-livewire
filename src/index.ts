@@ -1,22 +1,68 @@
-import type { SyncRequest } from "./protocol.ts";
+import { Auth } from "./auth.ts";
+import { pairPage } from "./pair-page.ts";
+import { API, REMOVED, SOCKET_PROTOCOL } from "./protocol.ts";
+import type { Call } from "./protocol.ts";
 
 export { Vault } from "./vault.ts";
 
-export default {
-	async fetch(request, _env, ctx) {
-		const match = /^\/vaults\/([\w-]{1,64})\/(live|notes|sync)$/.exec(new URL(request.url).pathname);
-		if (!match) return new Response("Not found", { status: 404 });
+const refuse = (error: string) => Response.json({ error }, { status: 401 });
 
-		const vault = ctx.exports.Vault.getByName(match[1]!);
-		switch (match[2]) {
-			case "live":
-				if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected a WebSocket", { status: 426 });
-				return vault.fetch(request);
-			case "notes":
-				return Response.json(await vault.list());
-			default:
-				if (request.method !== "POST") return new Response("Expected POST", { status: 405 });
-				return Response.json(await vault.sync(await request.json<SyncRequest>()));
+export default {
+	async fetch(request, env, ctx) {
+		const { pathname } = new URL(request.url);
+		if (pathname === "/pair") return pairPage();
+
+		const auth = new Auth(env.SERVER_KEY);
+		if (pathname === API && request.method === "POST") {
+			const { code, device } = await request.json<{ code: string; device: string }>();
+			if (!(await auth.isSetupCode(code))) return refuse("The setup code is wrong");
+			const vault = crypto.randomUUID();
+			const id = await ctx.exports.Vault.getByName(vault).addDevice(deviceName(device));
+			return Response.json({ vault, token: await auth.deviceToken(vault, id) });
 		}
+
+		const [vault, action, ...rest] = pathname.slice(API.length + 1).split("/");
+		if (!pathname.startsWith(`${API}/`) || !vault || !action || rest.length > 0) return new Response("Not found", { status: 404 });
+
+		if (action === "join" && request.method === "POST") {
+			const { code, device } = await request.json<{ code: string; device: string }>();
+			const invite = await auth.openInvite(vault, code);
+			const id = invite && (await ctx.exports.Vault.getByName(vault).join(invite, deviceName(device)));
+			if (!id) return refuse("This pairing link was already used or has expired. Make a new one on a device that is connected");
+			return Response.json({ vault, token: await auth.deviceToken(vault, id) });
+		}
+
+		if (action === "call" && request.method === "POST") {
+			const device = await auth.deviceOf(vault, request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "");
+			const reply = device && (await ctx.exports.Vault.getByName(vault).call(device, await request.json<Call>()));
+			return reply ? Response.json(reply) : refuse("This device is not connected to the vault");
+		}
+
+		if (action === "live") {
+			const [protocol, token] = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(/, */);
+			if (request.headers.get("Upgrade") !== "websocket" || protocol !== SOCKET_PROTOCOL) {
+				return new Response("Expected a WebSocket", { status: 426 });
+			}
+			const device = await auth.deviceOf(vault, token ?? "");
+			if (!device) return refuseSocket();
+			const headers = new Headers(request.headers);
+			headers.set("Device", device);
+			const response = await ctx.exports.Vault.getByName(vault).fetch(new Request(request, { headers }));
+			return response.status === 401 ? refuseSocket() : response;
+		}
+
+		return new Response("Not found", { status: 404 });
 	},
-} satisfies ExportedHandler;
+} satisfies ExportedHandler<Cloudflare.Env>;
+
+/** Browsers hide why a WebSocket could not be opened, so it is opened and closed again with a reason. */
+function refuseSocket(): Response {
+	const pair = new WebSocketPair();
+	pair[1].accept();
+	pair[1].close(REMOVED, "This device is not connected to the vault");
+	return new Response(null, { status: 101, webSocket: pair[0], headers: { "Sec-WebSocket-Protocol": SOCKET_PROTOCOL } });
+}
+
+function deviceName(name: unknown): string {
+	return (typeof name === "string" && name.trim().slice(0, 60)) || "Unnamed device";
+}

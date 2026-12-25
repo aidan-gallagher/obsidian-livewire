@@ -1,14 +1,14 @@
-import { afterEach, describe, expect, inject, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { Note } from "../client/note.ts";
-import type { NoteSummary } from "../src/protocol.ts";
+import type { Connection } from "../src/protocol.ts";
 import { Device, sleep, until } from "./device.ts";
+import { call, newVault, paths as serverPaths } from "./vault.ts";
 
 const devices: Device[] = [];
-const newVault = () => `test-${crypto.randomUUID()}`;
 
-function device(vault: string, files?: Record<string, string>, server?: string): Device {
-	const created = new Device(vault, files, server);
+function device(vault: Connection, files?: Record<string, string>): Device {
+	const created = new Device(vault, files);
 	devices.push(created);
 	return created;
 }
@@ -21,7 +21,7 @@ const same = (a: Device, b: Device) => () => JSON.stringify([...a.files].sort())
 
 describe("whole notes", () => {
 	it("copies a vault to a new device", async () => {
-		const vault = newVault();
+		const vault = await newVault();
 		const files = Object.fromEntries(Array.from({ length: 450 }, (_, i) => [`folder ${i % 20}/note ${i}.md`, `# Note ${i}\n\nÅ 🎄\n`]));
 		const laptop = device(vault, files);
 		const phone = device(vault);
@@ -32,7 +32,7 @@ describe("whole notes", () => {
 	});
 
 	it("sends a saved file to a connected device", async () => {
-		const vault = newVault();
+		const vault = await newVault();
 		const [laptop, phone] = [device(vault, { "a.md": "one" }), device(vault)];
 		await laptop.online();
 		await phone.online();
@@ -42,7 +42,7 @@ describe("whole notes", () => {
 	});
 
 	it("keeps a copy when two devices already have different notes with the same name", async () => {
-		const vault = newVault();
+		const vault = await newVault();
 		const [laptop, phone] = [device(vault, { "a.md": "laptop" }), device(vault, { "a.md": "phone" })];
 		await laptop.online();
 		await phone.online();
@@ -52,7 +52,7 @@ describe("whole notes", () => {
 	});
 
 	it("adopts identical notes without making copies", async () => {
-		const vault = newVault();
+		const vault = await newVault();
 		const [laptop, phone] = [device(vault, { "a.md": "same" }), device(vault, { "a.md": "same" })];
 		await laptop.online();
 		await phone.online();
@@ -62,16 +62,12 @@ describe("whole notes", () => {
 	});
 
 	it("never touches hidden folders or paths outside the vault", async () => {
-		const vault = newVault();
+		const vault = await newVault();
 		const laptop = device(vault, { ".obsidian/plugins/x.md": "no", ".git/a.md": "no", "a.md": "yes" });
 		await laptop.online();
-		const response = await fetch(`${inject("server")}vaults/${vault}/notes`);
-		expect(((await response.json()) as NoteSummary[]).map((note) => note.path)).toEqual(["a.md"]);
-		const escape = await fetch(`${inject("server")}vaults/${vault}/sync`, {
-			method: "POST",
-			body: JSON.stringify({ id: "a", path: "../a.md", version: 0, vector: "", update: "AAA=" }),
-		});
-		expect(escape.ok).toBe(false);
+		expect(await serverPaths(vault)).toEqual(["a.md"]);
+		const escape = await call(vault, { type: "sync", request: { id: "a", path: "../a.md", version: 0, vector: "", update: "AAA=" } });
+		expect(escape.reply).toEqual({ error: "Error: Cannot sync path: ../a.md" });
 	});
 });
 
@@ -99,7 +95,7 @@ describe("merging a file change into a note that moved on", () => {
 
 describe("offline", () => {
 	it("merges edits both devices made to the same note while offline", async () => {
-		const vault = newVault();
+		const vault = await newVault();
 		const laptop = device(vault, { "a.md": "top\n\nmiddle\n\nbottom\n" });
 		const phone = device(vault);
 		await laptop.online();
@@ -117,7 +113,7 @@ describe("offline", () => {
 	});
 
 	it("keeps offline edits when the app is closed before reconnecting", async () => {
-		const vault = newVault();
+		const vault = await newVault();
 		const [laptop, phone] = [device(vault, { "a.md": "one" }), device(vault)];
 		await laptop.online();
 		await phone.online();
@@ -133,7 +129,7 @@ describe("offline", () => {
 	});
 
 	it("picks up a file changed while the app was closed", async () => {
-		const vault = newVault();
+		const vault = await newVault();
 		const [laptop, phone] = [device(vault, { "a.md": "one" }), device(vault)];
 		await laptop.online();
 		await phone.online();
@@ -151,7 +147,7 @@ describe("offline", () => {
 
 describe("moving and deleting", () => {
 	const pair = async (files: Record<string, string>) => {
-		const vault = newVault();
+		const vault = await newVault();
 		const [laptop, phone] = [device(vault, files), device(vault)];
 		await laptop.online();
 		await phone.online();
@@ -273,7 +269,7 @@ describe("moving and deleting", () => {
 
 describe("live", () => {
 	it("shows typing on the other device", async () => {
-		const vault = newVault();
+		const vault = await newVault();
 		const [laptop, phone] = [device(vault, { "a.md": "" }), device(vault)];
 		await laptop.online();
 		await phone.online();
@@ -296,7 +292,7 @@ describe("live", () => {
 	});
 
 	it("ends up the same after both type at once with dropped connections", async () => {
-		const vault = newVault();
+		const vault = await newVault();
 		const [laptop, phone] = [device(vault, { "a.md": "start ".repeat(50) }), device(vault)];
 		await laptop.online();
 		await phone.online();
@@ -319,7 +315,7 @@ describe("live", () => {
 	});
 
 	it("sends everything typed while earlier typing is being stored and sent", async () => {
-		const vault = newVault();
+		const vault = await newVault();
 		const [laptop, phone] = [device(vault, { "a.md": "" }), device(vault)];
 		laptop.storeDelayMs = 5;
 		await laptop.online();
@@ -333,7 +329,7 @@ describe("live", () => {
 	});
 
 	it("repairs a server that is missing an edit", async () => {
-		const vault = newVault();
+		const vault = await newVault();
 		const [laptop, phone] = [device(vault, { "a.md": "one" }), device(vault)];
 		await laptop.online();
 		await phone.online();
@@ -347,7 +343,7 @@ describe("live", () => {
 	});
 
 	it("reaches a device where the note is not open", async () => {
-		const vault = newVault();
+		const vault = await newVault();
 		const [laptop, phone] = [device(vault, { "a.md": "one" }), device(vault)];
 		await laptop.online();
 		await phone.online();

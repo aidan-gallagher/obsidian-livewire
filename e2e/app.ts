@@ -4,7 +4,9 @@ import { openSync } from "node:fs";
 import { access, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import type { Browser, Page } from "playwright-core";
+import type { Browser, Locator, Page } from "playwright-core";
+
+import type { Connection } from "../src/protocol.ts";
 
 const PLUGIN = "live-vault-sync";
 
@@ -51,6 +53,20 @@ export class ObsidianApp {
 		await this.page.waitForFunction("window.app?.workspace?.layoutReady");
 	}
 
+	settings(): Promise<{ connection?: Connection }> {
+		return this.page.evaluate((id) => (window as any).app.plugins.plugins[id].settings, PLUGIN);
+	}
+
+	invite(): Promise<string> {
+		return this.page.evaluate((id) => (window as any).app.plugins.plugins[id].live.call("invite"), PLUGIN);
+	}
+
+	/** Loses the network, or finds it again. An open WebSocket is not affected by the browser's own switch, so that is closed. */
+	async setOnline(on: boolean): Promise<void> {
+		await this.page.context().setOffline(!on);
+		if (!on) await this.page.evaluate((id) => (window as any).app.plugins.plugins[id].live.socket?.close(), PLUGIN);
+	}
+
 	/** For failures: what the editor, the plugin and the disk each hold for the current note. */
 	async describe(): Promise<string> {
 		const state = await this.page.evaluate(async (id) => {
@@ -84,18 +100,64 @@ export class ObsidianApp {
 		}, PLUGIN);
 	}
 
-	async connect(server: string, vault: string): Promise<void> {
+	/** Turns the plugin on and names this device. */
+	async enable(): Promise<void> {
 		await this.page.evaluate(
-			async ([id, settings]) => {
+			async ([id, device]) => {
 				const { plugins } = (window as any).app;
 				await plugins.setEnable(true);
 				await plugins.enablePluginAndSave(id);
-				plugins.plugins[id].connect(settings);
+				const plugin = plugins.plugins[id];
+				plugin.save({ ...plugin.settings, device });
 			},
-			[PLUGIN, { server, vault, device: this.name }] as const,
+			[PLUGIN, this.name] as const,
 		);
 		const trust = this.page.getByText("Trust author and enable plugins");
 		if (await trust.isVisible()) await trust.click();
+	}
+
+	async openSettings(): Promise<void> {
+		await this.page.evaluate((id) => {
+			const { setting } = (window as any).app;
+			setting.open();
+			setting.openTabById(id);
+		}, PLUGIN);
+	}
+
+	async closeSettings(): Promise<void> {
+		await this.page.evaluate(() => (window as any).app.setting.close());
+	}
+
+	/** Waits for something in any of the app's windows. Obsidian opens its settings in one of their own. */
+	find(what: (page: Page) => Locator, timeoutMs?: number): Promise<Locator> {
+		return retry(async () => {
+			for (const page of this.browser!.contexts().flatMap((context) => context.pages())) {
+				if (await what(page).first().isVisible()) return what(page).first();
+			}
+			throw new Error(`${this.name} does not show ${what(this.page)}`);
+		}, timeoutMs);
+	}
+
+	async press(button: string): Promise<void> {
+		await (await this.find((page) => page.getByRole("button", { name: button, exact: true }))).click();
+	}
+
+	see(text: string): Promise<Locator> {
+		return this.find((page) => page.getByText(text));
+	}
+
+	/** The row of the settings screen with this name. */
+	setting(name: string, timeoutMs?: number): Promise<Locator> {
+		return this.find((page) => page.locator(".setting-item", { has: page.locator(".setting-item-name", { hasText: name }) }), timeoutMs);
+	}
+
+	async fill(setting: string, text: string): Promise<void> {
+		await (await this.setting(setting)).locator("input").fill(text);
+	}
+
+	/** What Obsidian does on a phone when a page opens an obsidian:// link. */
+	async openLink(link: string): Promise<void> {
+		await this.page.evaluate((link) => (window as any).app.workspace.protocolHandler.execCapacitorUrl(link), link);
 	}
 
 	status(): Promise<string> {
