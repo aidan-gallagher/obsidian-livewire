@@ -59,7 +59,7 @@ code { font: .87em ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow
 .hero h1 { margin-bottom: clamp(1.5rem, 3vw, 2.4rem); }
 
 /* ---------- Demo ---------- */
-.demo { display: grid; grid-template: "laptop between phone" auto "hint hint hint" auto / minmax(0, 1fr) 10rem 19rem; align-items: center; }
+.demo { display: grid; grid-template: "laptop between phone" auto "caption caption caption" auto / minmax(0, 1fr) 10rem 19rem; align-items: center; }
 .device { --own: var(--laptop); --other: var(--phone); grid-area: laptop; min-width: 0; }
 .device.phone { --own: var(--phone); --other: var(--laptop); grid-area: phone; }
 .screen { height: 100%; border: 3px solid var(--black); border-radius: .9rem; background: var(--card); color: var(--ink); overflow: hidden; }
@@ -102,8 +102,17 @@ code { font: .87em ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow
 }
 .caret.flip::before { left: auto; right: 0; border-radius: .3rem .3rem 0; }
 .note:focus-within .caret.own { display: none; }
-.hint { grid-area: hint; min-height: 1.6em; margin: 1.4rem 0 0; color: var(--muted); font-size: 1.15rem; }
-.hero .hint { margin-top: 1rem; color: inherit; font-size: 1.35rem; font-weight: 680; letter-spacing: -.015em; }
+.caption { grid-area: caption; margin-top: 1.4rem; }
+.hint { min-height: 1.6em; margin: 0; color: var(--muted); font-size: 1.15rem; }
+.hero .caption { display: flex; align-items: center; justify-content: space-between; gap: .75rem 1.5rem; margin-top: 1rem; }
+.hero .hint { color: inherit; font-size: 1.35rem; font-weight: 680; line-height: 1.3; letter-spacing: -.015em; }
+.story { display: flex; flex: none; gap: .4rem; }
+.story button { display: flex; align-items: center; gap: .4rem; padding: .4rem .85rem; border: 2px solid var(--black); border-radius: 2rem; background: none; color: inherit; font: 660 .95rem/1.3 var(--font); cursor: pointer; }
+.story button:hover { background: color-mix(in srgb, #fff 45%, transparent); }
+.story [aria-current] { background: var(--black); color: #fff; }
+.story [aria-current]:hover { background: var(--black); }
+.story .replay { margin-left: .5rem; border-color: transparent; }
+.story svg { width: 1.15rem; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 
 .between { grid-area: between; align-self: center; min-width: 0; }
 .wire { display: block; width: 100%; overflow: visible; }
@@ -240,6 +249,7 @@ article > .trip { max-width: none; }
 
 
 @media (max-width: 62rem) {
+	.hero .caption { flex-direction: column; align-items: start; }
 	.real { grid-template-columns: minmax(0, 1fr); }
 	.steps > li { grid-template-columns: minmax(0, 1fr); }
 	.trip { grid-template-columns: minmax(0, 1fr); }
@@ -250,13 +260,17 @@ article > .trip { max-width: none; }
 	.toc { display: none; }
 }
 @media (max-width: 48rem) {
-	.demo, .demo.server { grid-template: "laptop" auto "between" auto "phone" auto "hint" auto / minmax(0, 1fr); column-gap: 0; }
+	.demo, .demo.server { grid-template: "laptop" auto "between" auto "phone" auto "caption" auto / minmax(0, 1fr); column-gap: 0; }
 	.device.phone { width: min(100%, 19rem); justify-self: center; }
 	.between { display: grid; place-items: center; height: 6.5rem; }
 	.wire { width: 6.75rem; rotate: 90deg; }
 	/* The caption goes first here, because the phone is the last thing to scroll into view. */
-	.hero .demo { grid-template-areas: "hint" "laptop" "between" "phone"; }
-	.hero .hint { min-height: 2.7em; margin: 0 0 .9rem; font-size: 1.2rem; line-height: 1.35; display: flex; align-items: end; }
+	.hero .demo { grid-template-areas: "caption" "laptop" "between" "phone"; }
+	.hero .caption { margin: 0 0 .9rem; }
+	.story button { padding: .35rem .7rem; }
+	.story .replay { margin-left: 0; padding-inline: .5rem; }
+	.story .replay span { display: none; }
+	.hero .hint { min-height: 2.6em; font-size: 1.2rem; display: flex; align-items: end; }
 	.hero .between { height: 4.5rem; }
 	.hero .wire { width: 4.75rem; }
 	.hero .note, .hero .phone .note { height: 15.25rem; }

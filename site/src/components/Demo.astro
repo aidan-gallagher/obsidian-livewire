@@ -2,11 +2,12 @@
 /** Two devices that share a note. With `server`, what passes between them is shown as well. */
 interface Props {
 	server?: boolean;
-	/** What it does by itself once it can be seen: only type, or also lose the connection and find it again. */
+	/** What it does by itself once it can be seen: only type, or also lose the connection and find it again. The story can be replayed. */
 	play?: "typing" | "story";
 }
 const { server = false, play } = Astro.props;
 const DEVICES = ["Laptop", "Phone"];
+const STEPS = ["Together", "Offline", "Merged"];
 ---
 
 <div class:list={["demo", { server }]} data-demo data-play={play}>
@@ -61,7 +62,26 @@ const DEVICES = ["Laptop", "Phone"];
 			)
 		}
 	</div>
-	<p class="hint" role="status"></p>
+	<div class="caption">
+		<p class="hint" role="status"></p>
+		{
+			play === "story" && (
+				<div class="story" role="group" aria-label="The demo, step by step">
+					{STEPS.map((name, step) => (
+						<button type="button" data-step={step}>
+							<span>{step + 1}</span> {name}
+						</button>
+					))}
+					<button type="button" class="replay" aria-label="Replay">
+						<svg viewBox="0 0 24 24" aria-hidden="true">
+							<path d="M5 12a7 7 0 1 0 2.300-5.200M7.500 2.500v4.700h4.700" />
+						</svg>
+						<span>Replay</span>
+					</button>
+				</div>
+			)
+		}
+	</div>
 </div>
 
 <script src="../scripts/demo.ts"></script>

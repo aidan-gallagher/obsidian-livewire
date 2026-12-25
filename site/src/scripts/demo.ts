@@ -11,11 +11,16 @@ const MAX_ENTRIES = 5;
 /** Closer to the edge than this, a cursor's label goes on its other side. */
 const LABEL_WIDTH = 64;
 const START = "- Tent\n- Sleeping bags\n- ";
-const TOGETHER = [
+interface Edit {
+	who: number;
+	after: string;
+	text: string;
+}
+const TOGETHER: Edit[] = [
 	{ who: 0, after: START, text: "Torch\n- Tea and milk" },
 	{ who: 1, after: "- Tent", text: " (the big one)" },
 ];
-const APART = [
+const APART: Edit[] = [
 	{ who: 0, after: "milk", text: "\n- Mugs" },
 	{ who: 1, after: "Sleeping bags", text: " and pillows" },
 ];
@@ -47,8 +52,8 @@ function bullets(text: string, from: number, to: number): (string | Node)[] {
 }
 
 class Device {
-	readonly doc = new Y.Doc();
-	readonly note = this.doc.getText("note");
+	doc = new Y.Doc();
+	note = this.doc.getText("note");
 	/** Where each device's cursor is, as far as this one knows. Undefined hides it. */
 	readonly carets: (Y.RelativePosition | undefined)[] = [];
 	readonly ink: HTMLElement;
@@ -65,6 +70,26 @@ class Device {
 
 	get text(): string {
 		return this.note.toString();
+	}
+
+	clear(): void {
+		this.doc = new Y.Doc();
+		this.note = this.doc.getText("note");
+		this.unsent = [];
+	}
+
+	placeAfter(who: number, text: string): void {
+		this.place(who, this.text.indexOf(text) + text.length);
+	}
+
+	/** Types at a device's own cursor. */
+	insert(who: number, text: string): void {
+		const index = this.at(who)!;
+		this.doc.transact(() => {
+			this.note.insert(index, text);
+			this.place(who, index + text.length);
+		});
+		this.draw();
 	}
 
 	place(who: number, index: number): void {
@@ -126,7 +151,12 @@ class Demo {
 	private readonly flight: HTMLButtonElement;
 	private readonly entries: Entry[] = [];
 	private online = true;
-	private playing: boolean;
+	/** Which part of the story is being shown. Undefined once someone types. */
+	private step?: number;
+	/** Goes up whenever the story starts or stops, so an older one knows to stop. */
+	private run = 0;
+	/** Goes up at each reset, so changes still on their way from before it are dropped. */
+	private resets = 0;
 
 	constructor(root: HTMLElement) {
 		this.root = root;
@@ -134,19 +164,10 @@ class Demo {
 		this.log = root.querySelector<HTMLElement>(".log ol");
 		this.devices = [...root.querySelectorAll(".device")].map((element, who) => new Device(element, who));
 
-		const [laptop, phone] = this.devices as [Device, Device];
-		laptop.note.insert(0, START);
-		Y.applyUpdate(phone.doc, Y.encodeStateAsUpdate(laptop.doc));
-		for (const device of this.devices) for (const { who, after } of TOGETHER) device.place(who, START.indexOf(after) + after.length);
-
 		this.devices.forEach((device, who) => {
-			device.doc.on("update", (update: Uint8Array, origin: unknown) => {
-				if (origin !== "network") this.send(who, update);
-			});
 			device.input.addEventListener("focus", () => this.takeOver());
 			device.input.addEventListener("input", () => this.typed(who));
 			device.input.addEventListener("scroll", () => (device.ink.scrollTop = device.input.scrollTop));
-			device.draw();
 		});
 		document.addEventListener("selectionchange", () => this.moved());
 
@@ -155,18 +176,64 @@ class Demo {
 			this.takeOver();
 			this.connect(!this.online);
 		});
-		this.playing = !calm && root.dataset.play !== undefined;
-		this.say(this.playing ? "together" : "start");
+		for (const button of root.querySelectorAll<HTMLButtonElement>("[data-step]")) {
+			const step = Number(button.dataset.step);
+			button.addEventListener("click", () => void this.play(step, step));
+		}
+		root.querySelector(".replay")?.addEventListener("click", () => void this.play());
+
+		this.reset(0);
+		this.say(calm || root.dataset.play === undefined ? "start" : "together");
+	}
+
+	get untouched(): boolean {
+		return this.run === 0;
+	}
+
+	/** Puts everything back to how it is when a step starts. */
+	private reset(step: number): void {
+		this.resets++;
+		this.plug(true);
+		const [laptop, phone] = this.devices as [Device, Device];
+		for (const device of this.devices) device.clear();
+		laptop.note.insert(0, START);
+		for (const { who, after, text } of TOGETHER) {
+			laptop.placeAfter(who, after);
+			if (step > 0) laptop.insert(who, text);
+		}
+		Y.applyUpdate(phone.doc, Y.encodeStateAsUpdate(laptop.doc));
+		phone.carets.splice(0, 2, ...laptop.carets);
+		this.devices.forEach((device, who) => {
+			device.doc.on("update", (update: Uint8Array, origin: unknown) => {
+				if (origin !== "network") this.send(who, update);
+			});
+			device.draw();
+		});
+		if (step < 2) return;
+		this.connect(false);
+		for (const { who, after, text } of APART) {
+			this.devices[who]!.placeAfter(who, after);
+			this.devices[who]!.insert(who, text);
+		}
+	}
+
+	private show(step?: number): void {
+		this.step = step;
+		for (const button of this.root.querySelectorAll<HTMLElement>("[data-step]")) {
+			if (Number(button.dataset.step) === step) button.setAttribute("aria-current", "step");
+			else button.removeAttribute("aria-current");
+		}
 	}
 
 	private say(hint: keyof typeof HINTS): void {
 		this.hint.textContent = HINTS[hint];
 	}
 
-	/** Stops the demo playing by itself, wherever it had got to. */
+	/** Ends the story, wherever it had got to. */
 	private takeOver(): void {
-		if (!this.playing) return;
-		this.playing = false;
+		this.run++;
+		if (this.step === undefined) return;
+		this.show(undefined);
 		this.say(this.online ? "start" : "offline");
 	}
 
@@ -195,8 +262,9 @@ class Demo {
 		});
 	}
 
-	private later(work: () => void): void {
-		setTimeout(work, calm ? 0 : DELAY_MS);
+	private later(work: () => void, ms = DELAY_MS): void {
+		const { resets } = this;
+		setTimeout(() => this.resets === resets && work(), calm ? 0 : ms);
 	}
 
 	/** Gives the other device this one's cursor, and shows both. */
@@ -211,7 +279,7 @@ class Demo {
 			this.devices[who]!.unsent.push(update);
 			// The laptop still reaches the server. Only the phone has to wait.
 			if (who === 0) this.record(who, update, "kept for Phone");
-			if (!this.playing) this.say(this.devices.every(({ unsent }) => unsent.length > 0) ? "waiting" : "offline");
+			if (this.step === undefined) this.say(this.devices.every(({ unsent }) => unsent.length > 0) ? "waiting" : "offline");
 			return;
 		}
 		this.pulse(who);
@@ -222,35 +290,36 @@ class Demo {
 		});
 	}
 
-	private connect(online: boolean): void {
+	private plug(online: boolean): void {
 		this.online = online;
 		this.root.classList.toggle("offline", !online);
 		this.flight.setAttribute("aria-pressed", String(!online));
+	}
+
+	private connect(online: boolean): void {
+		this.plug(online);
 		if (!online) {
 			this.devices.forEach((device, who) => {
 				device.carets[1 - who] = undefined;
 				device.draw();
 			});
-			return this.say(this.playing ? "lost" : "offline");
+			return this.say(this.step === undefined ? "offline" : "lost");
 		}
 		const both = this.devices.every(({ unsent }) => unsent.length > 0);
 		// Lets the plug go back in first.
-		setTimeout(
-			() => {
-				if (!this.online) return;
-				this.devices.forEach((device, who) => {
-					const update = device.unsent.length > 0 && Y.mergeUpdates(device.unsent);
-					device.unsent = [];
-					if (update) Y.applyUpdate(this.devices[1 - who]!.doc, update, "network");
-					if (update && who === 1) this.record(who, update, "sent when back online");
-				});
-				this.pulse(1);
-				setTimeout(() => this.pulse(0), DELAY_MS * 2);
-				[0, 1].forEach((who) => this.pass(who));
-				this.say(this.playing ? "found" : both ? "merged" : "start");
-			},
-			calm ? 0 : 450,
-		);
+		this.later(() => {
+			if (!this.online) return;
+			this.devices.forEach((device, who) => {
+				const update = device.unsent.length > 0 && Y.mergeUpdates(device.unsent);
+				device.unsent = [];
+				if (update) Y.applyUpdate(this.devices[1 - who]!.doc, update, "network");
+				if (update && who === 1) this.record(who, update, "sent when back online");
+			});
+			this.pulse(1);
+			this.later(() => this.pulse(0), DELAY_MS * 2);
+			[0, 1].forEach((who) => this.pass(who));
+			this.say(this.step !== undefined ? "found" : both ? "merged" : "start");
+		}, 450);
 	}
 
 	/** Shows what the server receives. Typing without a pause is shown as one entry. */
@@ -295,39 +364,46 @@ class Demo {
 		dot.animate(frames, { duration: DELAY_MS * 2.4 });
 	}
 
-	async play(): Promise<void> {
-		const pause = async (ms: number) => (await sleep(ms), this.playing);
-		if (!(await pause(1100))) return;
-		await this.type(TOGETHER);
-		if (this.root.dataset.play === "story") {
-			if (!(await pause(1500))) return;
-			this.connect(false);
-			if (!(await pause(1100))) return;
-			await this.type(APART);
-			if (!(await pause(1700))) return;
-			this.connect(true);
+	/** Plays some of the story's steps: typing together, then apart, then merging. */
+	async play(first = 0, last = 2): Promise<void> {
+		const run = ++this.run;
+		const pause = async (ms: number) => (await sleep(calm ? 0 : ms), this.run === run);
+		this.reset(first);
+		for (let step = first; step <= last; step++) {
+			this.show(step);
+			if (step === 0) {
+				this.say("together");
+				if (!(await pause(900)) || !(await this.type(TOGETHER, run))) return;
+			} else if (step === 1) {
+				this.connect(false);
+				if (!(await pause(1100)) || !(await this.type(APART, run))) return;
+			} else {
+				this.say("lost");
+				if (first === last && !(await pause(900))) return;
+				this.connect(true);
+			}
+			if (step < last && !(await pause(1600))) return;
 		}
-		if (await pause(3500)) this.takeOver();
+		// After a single step, its caption stays until the next one is chosen.
+		if (first === last && last < 2 && this.root.dataset.play === "story") return;
+		if (!calm && (await pause(4000))) this.takeOver();
 	}
 
-	/** Types on both devices at once, for as long as the demo is playing. */
-	private async type(script: typeof TOGETHER): Promise<void> {
+	/** Types on both devices at once. False if something else took over. */
+	private async type(script: Edit[], run: number): Promise<boolean> {
 		await Promise.all(
 			script.map(async ({ who, after, text }) => {
 				const device = this.devices[who]!;
-				device.place(who, device.text.indexOf(after) + after.length);
+				device.placeAfter(who, after);
+				if (calm) return device.insert(who, text);
 				for (const letter of text) {
 					await sleep(50 + Math.random() * 75);
-					if (!this.playing) return;
-					const index = device.at(who)!;
-					device.doc.transact(() => {
-						device.note.insert(index, letter);
-						device.place(who, index + 1);
-					});
-					device.draw();
+					if (this.run !== run) return;
+					device.insert(who, letter);
 				}
 			}),
 		);
+		return this.run === run;
 	}
 }
 
@@ -337,7 +413,7 @@ for (const root of document.querySelectorAll<HTMLElement>("[data-demo]")) {
 	const observer = new IntersectionObserver(([entry]) => {
 		if (!entry!.isIntersecting) return;
 		observer.disconnect();
-		void demo.play();
+		if (demo.untouched) void demo.play(0, root.dataset.play === "story" ? 2 : 0);
 	}, { threshold: 0.4 });
 	observer.observe(root);
 }
