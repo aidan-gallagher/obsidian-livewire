@@ -1,0 +1,119 @@
+import type { ClientMessage, NoteSummary, ServerMessage, SyncReply, SyncRequest } from "../src/protocol.ts";
+import type { Remote } from "./engine.ts";
+
+export interface LiveHandlers {
+	onConnected(): void;
+	onDisconnected(): void;
+	onUpdate(note: string, version: number, update: string | null): void;
+	onCursor(note: string, update: string): void;
+}
+
+type Request = { type: "list" } | { type: "sync"; request: SyncRequest };
+
+const TIMEOUT_MS = 10_000;
+const PING_MS = 20_000;
+const MAX_RETRY_MS = 30_000;
+
+/** A connection that stays open, and reopens itself, so edits arrive as they are made. */
+export class LiveRemote implements Remote {
+	private readonly url: string;
+	private readonly handlers: LiveHandlers;
+	private readonly waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+	private socket: WebSocket | undefined;
+	private nextId = 1;
+	private retryMs = 1000;
+	private retryTimer: ReturnType<typeof setTimeout> | undefined;
+	private pingTimer: ReturnType<typeof setInterval> | undefined;
+	private heardAt = 0;
+
+	constructor(server: string, vault: string, handlers: LiveHandlers) {
+		this.url = `${server.replace(/^http/, "ws").replace(/\/+$/, "")}/vaults/${vault}/live`;
+		this.handlers = handlers;
+	}
+
+	connect(): void {
+		this.close();
+		const socket = new WebSocket(this.url);
+		this.socket = socket;
+		socket.addEventListener("open", () => {
+			if (this.socket !== socket) return;
+			this.retryMs = 1000;
+			this.heardAt = Date.now();
+			this.pingTimer = setInterval(() => this.ping(socket), PING_MS);
+			this.handlers.onConnected();
+		});
+		socket.addEventListener("message", (event) => {
+			this.heardAt = Date.now();
+			if (this.socket === socket && event.data !== "pong") this.receive(JSON.parse(String(event.data)) as ServerMessage);
+		});
+		socket.addEventListener("close", () => {
+			if (this.socket !== socket) return;
+			this.close();
+			this.retryTimer = setTimeout(() => this.connect(), this.retryMs);
+			this.retryMs = Math.min(this.retryMs * 2, MAX_RETRY_MS);
+		});
+	}
+
+	close(): void {
+		clearTimeout(this.retryTimer);
+		clearInterval(this.pingTimer);
+		const socket = this.socket;
+		if (!socket) return;
+		this.socket = undefined;
+		socket.close();
+		for (const request of this.waiting.values()) request.reject(new Error("Disconnected"));
+		this.waiting.clear();
+		this.handlers.onDisconnected();
+	}
+
+	list(): Promise<NoteSummary[]> {
+		return this.request({ type: "list" });
+	}
+
+	sync(request: SyncRequest): Promise<SyncReply> {
+		return this.request({ type: "sync", request });
+	}
+
+	sendCursor(note: string, update: string): void {
+		if (this.socket?.readyState === WebSocket.OPEN) this.send({ type: "cursor", note, update });
+	}
+
+	private request<T>(body: Request): Promise<T> {
+		if (this.socket?.readyState !== WebSocket.OPEN) return Promise.reject(new Error("Not connected"));
+		const id = this.nextId++;
+		return new Promise<T>((resolve, reject) => {
+			const timer = setTimeout(() => this.waiting.get(id)?.reject(new Error("The server did not reply")), TIMEOUT_MS);
+			const finish = () => {
+				clearTimeout(timer);
+				this.waiting.delete(id);
+			};
+			this.waiting.set(id, {
+				resolve: (value) => (finish(), resolve(value as T)),
+				reject: (error) => (finish(), reject(error)),
+			});
+			this.send({ ...body, id });
+		});
+	}
+
+	private send(message: ClientMessage): void {
+		this.socket?.send(JSON.stringify(message));
+	}
+
+	/** A phone that slept can hold a dead socket that never reports closing. */
+	private ping(socket: WebSocket): void {
+		if (Date.now() - this.heardAt > PING_MS + TIMEOUT_MS) this.connect();
+		else if (socket.readyState === WebSocket.OPEN) socket.send("ping");
+	}
+
+	private receive(message: ServerMessage): void {
+		if (message.type === "update") {
+			this.handlers.onUpdate(message.note, message.version, message.update);
+		} else if (message.type === "cursor") {
+			this.handlers.onCursor(message.note, message.update);
+		} else if (message.error !== undefined) {
+			this.waiting.get(message.id)?.reject(new Error(message.error));
+		} else {
+			this.waiting.get(message.id)?.resolve(message.result);
+		}
+	}
+}

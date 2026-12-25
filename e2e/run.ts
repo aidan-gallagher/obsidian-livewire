@@ -1,0 +1,367 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { rename as fsRename, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+
+import { ObsidianApp, retry } from "./app.ts";
+
+const SERVER = "http://127.0.0.1:8790";
+const VAULT = `e2e-${Date.now()}`;
+const root = await mkdtemp(join(tmpdir(), "e2e-"));
+const shots = "e2e/screenshots";
+const run = promisify(execFile);
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+let server: ChildProcess;
+async function startServer(): Promise<void> {
+	server = spawn("node_modules/.bin/vite", ["--port", "8790", "--host", "127.0.0.1"], { stdio: "ignore", detached: true });
+	await retry(async () => assert.ok((await fetch(`${SERVER}/vaults/${VAULT}/notes`)).ok));
+}
+const stopServer = () => process.kill(-server.pid!, "SIGKILL");
+const only = process.argv[2];
+
+let failures = 0;
+/** Fails rather than hangs, for instance when a pop-up is waiting for an answer. */
+const CHECK_TIMEOUT_MS = 60_000;
+
+async function check(name: string, work: () => Promise<string | void>): Promise<void> {
+	if (only && !name.includes("copies") && !name.includes(only)) return;
+	try {
+		const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Took too long")), CHECK_TIMEOUT_MS).unref());
+		const detail = await Promise.race([work(), timeout]);
+		console.log(`PASS  ${name}${detail ? ` (${detail})` : ""}`);
+	} catch (error) {
+		failures++;
+		console.log(`FAIL  ${name}\n${String((error as Error).message).slice(0, 1200)}`);
+		for (const app of apps) console.log(`      state of ${app.name}: ${await app.describe().catch(String)}`);
+		await Promise.all(apps.map((app) => app.page.screenshot({ path: `${shots}/fail-${failures}-${app.name}.png` }).catch(() => {})));
+	}
+}
+
+const laptop = new ObsidianApp(root, "Laptop", 9301);
+const phone = new ObsidianApp(root, "Phone", 9302);
+const tablet = new ObsidianApp(root, "Tablet", 9303);
+const apps = [laptop, phone, tablet];
+
+const allSaved = (path: string, text: string) =>
+	retry(async () => {
+		for (const app of apps) assert.equal(await app.read(path), text, `${path} on ${app.name}`);
+	}, 15_000);
+const openLive = async (path: string, ...on: ObsidianApp[]) => {
+	for (const app of on) await app.open(path);
+	for (const app of on) await retry(async () => assert.ok(await app.isLive(), `${path} is not live on ${app.name}`), 15_000);
+};
+
+await mkdir(shots, { recursive: true });
+await startServer();
+const notes = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`Folder ${i % 10}/Note ${i}.md`, `# Note ${i}\n\n${"Lorem ipsum dolor sit amet. ".repeat(20)}\n`]));
+for (const name of ["live", "both", "undo", "reading", "panes", "offline", "closed", "outside", "switch", "mixed", "properties", "moved", "deleted", "contested", "Old folder/one", "Old folder/two", "Old folder/deep/three"]) notes[`${name}.md`] = "first line\n\nmiddle line\n\nlast line\n";
+await laptop.create(notes);
+await phone.create({});
+await tablet.create({});
+await Promise.all(apps.map((app) => app.start()));
+
+await check(`copies ${Object.keys(notes).length} notes to two empty devices`, async () => {
+	await laptop.connect(SERVER, VAULT);
+	await retry(async () => assert.equal(await laptop.status(), "Synced"));
+	const began = Date.now();
+	await Promise.all([phone.connect(SERVER, VAULT), tablet.connect(SERVER, VAULT)]);
+	for (const app of [phone, tablet]) {
+		await retry(async () => assert.equal(await app.status(), "Synced"));
+		assert.deepEqual(await app.files(), notes);
+	}
+	return `${Date.now() - began} ms`;
+});
+
+await check("typing appears live in another window", async () => {
+	await openLive("live.md", laptop, phone);
+	await phone.page.evaluate(() => {
+		const { app } = window as any;
+		(window as any).arrivals = [];
+		app.workspace.on("editor-change", () => (window as any).arrivals.push([Date.now(), app.workspace.activeEditor.editor.getValue().length]));
+	});
+	await laptop.cursorAfter("middle line");
+	const before = (await laptop.editorText()).length;
+	const sent: number[] = [];
+	for (let i = 0; i < 60; i++) {
+		sent.push(Date.now());
+		await laptop.type("abcdefghij"[i % 10]!, 0);
+		await sleep(60);
+	}
+	await retry(async () => assert.equal(await phone.editorText(), await laptop.editorText()));
+	const arrivals = (await phone.page.evaluate("window.arrivals")) as [number, number][];
+	const delays = sent.map((at, i) => arrivals.find(([, length]) => length >= before + i + 1)![0] - at).sort((a, b) => a - b);
+	await phone.page.screenshot({ path: `${shots}/live-phone.png` });
+	const label = await phone.page.locator(".cm-ySelectionInfo").first().textContent();
+	assert.equal(label, "Laptop");
+	await allSaved("live.md", `first line\n\nmiddle line${"abcdefghij".repeat(6)}\n\nlast line\n`);
+	return `median ${delays[30]} ms, worst ${delays[59]} ms, cursor labelled ${label}`;
+});
+
+await check("three people typing at once end up the same", async () => {
+	await openLive("both.md", ...apps);
+	await laptop.cursorAfter("first line");
+	await phone.cursorAfter("middle line");
+	await tablet.cursorAfter("last line");
+	await Promise.all([laptop.type(" laptop typing".repeat(8)), phone.type(" phone typing".repeat(8)), tablet.type(" tablet typing".repeat(8))]);
+	await phone.page.screenshot({ path: `${shots}/both-phone.png` });
+	await allSaved(
+		"both.md",
+		`first line${" laptop typing".repeat(8)}\n\nmiddle line${" phone typing".repeat(8)}\n\nlast line${" tablet typing".repeat(8)}\n`,
+	);
+});
+
+await check("undo only removes your own typing", async () => {
+	await openLive("undo.md", laptop, phone);
+	await laptop.cursorAfter("first line");
+	await laptop.type(" mine");
+	await phone.cursorAfter("last line");
+	await phone.type(" theirs");
+	await retry(async () => assert.match(await laptop.editorText(), /theirs/));
+	await laptop.page.keyboard.press("Control+z");
+	await allSaved("undo.md", "first line\n\nmiddle line\n\nlast line theirs\n");
+	await laptop.page.keyboard.press("Control+Shift+z");
+	await allSaved("undo.md", "first line mine\n\nmiddle line\n\nlast line theirs\n");
+});
+
+await check("reading mode updates, and switching back loses nothing", async () => {
+	await openLive("reading.md", laptop, phone);
+	await phone.open("reading.md", "preview");
+	await laptop.cursorAfter("middle line");
+	await laptop.type(" while reading");
+	await retry(async () => assert.match(await phone.page.locator(".markdown-preview-view").first().innerText(), /while reading/));
+	await laptop.type(" more");
+	await phone.open("reading.md", "source");
+	await laptop.type(" again");
+	await allSaved("reading.md", "first line\n\nmiddle line while reading more again\n\nlast line\n");
+	await retry(async () => assert.equal(await phone.editorText(), await laptop.editorText()));
+});
+
+await check("the same note in two panes does not duplicate typing", async () => {
+	await openLive("panes.md", laptop, phone);
+	const pane = (index: number) =>
+		laptop.page.evaluate(async (index) => {
+			const { app } = window as any;
+			if (index === 1) await app.workspace.getLeaf("split").openFile(app.vault.getFileByPath("panes.md"));
+			else app.workspace.setActiveLeaf(app.workspace.getLeavesOfType("markdown")[index], { focus: true });
+		}, index);
+	await phone.cursorAfter("last line");
+	const phoneTyping = phone.type(" phone".repeat(60), 40);
+	// Typing for longer than Obsidian's two-second save delay, with the panes' save timers out of step.
+	await laptop.cursorAfter("middle line");
+	await laptop.type(" one".repeat(8), 6);
+	await pane(1);
+	await retry(async () => assert.equal(await laptop.livePanes(), 2));
+	await laptop.cursorAfter("first line");
+	// Fast enough that the panes' separate saves overlap with typing.
+	await laptop.type(" two".repeat(300), 6);
+	await pane(0);
+	await laptop.cursorAfter("middle line");
+	await laptop.type(" three".repeat(20), 40);
+	await phoneTyping;
+	await allSaved("panes.md", `first line${" two".repeat(300)}\n\nmiddle line${" three".repeat(20)}${" one".repeat(8)}\n\nlast line${" phone".repeat(60)}\n`);
+	await laptop.page.screenshot({ path: `${shots}/panes-laptop.png` });
+	await laptop.page.evaluate(() => (window as any).app.workspace.getMostRecentLeaf().detach());
+	await retry(async () => assert.ok(await laptop.isLive()));
+});
+
+await check("offline edits on two devices merge after reconnecting", async () => {
+	await openLive("offline.md", laptop, phone);
+	stopServer();
+	for (const app of apps) await retry(async () => assert.equal(await app.status(), "Offline"));
+	await laptop.cursorAfter("first line");
+	await laptop.type(" offline laptop");
+	await phone.cursorAfter("last line");
+	await phone.type(" offline phone");
+	await phone.page.evaluate(async () => void (await (window as any).app.vault.create("Made offline.md", "hello")));
+	await sleep(2500);
+	assert.equal(await laptop.read("offline.md"), "first line offline laptop\n\nmiddle line\n\nlast line\n");
+	assert.equal(await phone.read("offline.md"), "first line\n\nmiddle line\n\nlast line offline phone\n");
+	assert.equal(Object.keys(await phone.files()).length, Object.keys(notes).length + 1);
+	await startServer();
+	await allSaved("offline.md", "first line offline laptop\n\nmiddle line\n\nlast line offline phone\n");
+	await allSaved("Made offline.md", "hello");
+	return "all files stayed readable on disk";
+});
+
+await check("edits made while an app is closed are picked up", async () => {
+	await openLive("closed.md", laptop);
+	await phone.quit();
+	await laptop.cursorAfter("first line");
+	await laptop.type(" laptop");
+	await phone.write("closed.md", "first line\n\nmiddle line\n\nlast line edited by a script\n");
+	await phone.start();
+	await allSaved("closed.md", "first line laptop\n\nmiddle line\n\nlast line edited by a script\n");
+});
+
+await check("another program can edit a note that is open", async () => {
+	await openLive("outside.md", laptop, phone);
+	await laptop.cursorAfter("first line");
+	await laptop.type(" typed");
+	await sleep(2500);
+	await laptop.write("outside.md", (await laptop.read("outside.md")).replace("last line", "last line from a script"));
+	await allSaved("outside.md", "first line typed\n\nmiddle line\n\nlast line from a script\n");
+});
+
+await check("switching notes straight after typing keeps everything", async () => {
+	await openLive("switch.md", laptop, phone);
+	await laptop.cursorAfter("first line");
+	const other = await laptop.read("live.md");
+	let typed = "";
+	for (let i = 0; i < 60; i++) {
+		typed += ` ${i}`;
+		await laptop.type(` ${i}`, 0);
+		await laptop.open("live.md");
+		await laptop.open("switch.md");
+		await laptop.cursorAfter(typed);
+	}
+	await allSaved("switch.md", `first line${typed}\n\nmiddle line\n\nlast line\n`);
+	await allSaved("live.md", other);
+});
+
+await check("switching to a note that another pane shows does not mix them up", async () => {
+	await openLive("mixed.md", laptop, phone);
+	const other = await laptop.read("live.md");
+	await laptop.page.evaluate(async () => {
+		const { app } = window as any;
+		const first = app.workspace.getMostRecentLeaf();
+		await app.workspace.getLeaf("split").openFile(app.vault.getFileByPath("live.md"));
+		app.workspace.setActiveLeaf(first, { focus: true });
+	});
+	let typed = "";
+	for (let i = 0; i < 40; i++) {
+		await laptop.cursorAfter(`first line${typed}`);
+		typed += ` ${i}`;
+		await laptop.page.evaluate(async (text) => {
+			const { app } = window as any;
+			const { editor } = app.workspace.activeEditor;
+			editor.replaceSelection(text);
+			await app.workspace.getMostRecentLeaf().openFile(app.vault.getFileByPath("live.md"));
+			await new Promise((resolve) => setTimeout(resolve, 30));
+			await app.workspace.getMostRecentLeaf().openFile(app.vault.getFileByPath("mixed.md"));
+		}, ` ${i}`);
+	}
+	await allSaved("mixed.md", `first line${typed}\n\nmiddle line\n\nlast line\n`);
+	await allSaved("live.md", other);
+	await laptop.page.evaluate(() => (window as any).app.workspace.getLeavesOfType("markdown")[1].detach());
+});
+
+await check("changing properties syncs", async () => {
+	await openLive("properties.md", laptop, phone);
+	await laptop.page.evaluate(async () => {
+		const { app } = window as any;
+		await app.fileManager.processFrontMatter(app.vault.getFileByPath("properties.md"), (data: any) => (data.tags = ["synced"]));
+	});
+	await allSaved("properties.md", "---\ntags:\n  - synced\n---\nfirst line\n\nmiddle line\n\nlast line\n");
+});
+
+/** What a user does in the file list. */
+const rename = (on: ObsidianApp, from: string, to: string) =>
+	on.page.evaluate(
+		async ([from, to]) => {
+			const { app } = window as any;
+			await app.fileManager.renameFile(app.vault.getAbstractFileByPath(from), to);
+		},
+		[from, to] as const,
+	);
+const remove = (on: ObsidianApp, path: string) =>
+	on.page.evaluate(async (path) => {
+		const { app } = window as any;
+		await app.fileManager.trashFile(app.vault.getAbstractFileByPath(path));
+	}, path);
+const onlyHas = (present: string[], absent: string[]) =>
+	retry(async () => {
+		for (const app of apps) {
+			const paths = Object.keys(await app.files());
+			for (const path of present) assert.ok(paths.includes(path), `${path} is missing on ${app.name}`);
+			for (const path of absent) assert.ok(!paths.includes(path), `${path} is still on ${app.name}`);
+		}
+	}, 15_000);
+
+await check("a new note that gets a title does not leave Untitled behind", async () => {
+	await phone.page.evaluate(() => void (window as any).app.commands.executeCommandById("file-explorer:new-file"));
+	await onlyHas(["Untitled.md"], []);
+	await rename(phone, "Untitled.md", "Shopping.md");
+	await onlyHas(["Shopping.md"], ["Untitled.md"]);
+	await retry(async () => assert.ok(await phone.isLive()));
+	await phone.cursorAfter();
+	await phone.type("milk");
+	await allSaved("Shopping.md", "milk");
+});
+
+await check("typing carries on while another device moves the note", async () => {
+	await openLive("moved.md", laptop, phone);
+	await laptop.write("links.md", "see [[moved]]\n");
+	await onlyHas(["links.md"], []);
+	await phone.cursorAfter("last line");
+	const typing = phone.type(" typed on".repeat(12));
+	await sleep(500);
+	await laptop.page.evaluate(async () => void (await (window as any).app.vault.createFolder("Archive/2026")));
+	await rename(laptop, "moved.md", "Archive/2026/moved note.md");
+	await typing;
+	await onlyHas(["Archive/2026/moved note.md"], ["moved.md"]);
+	await allSaved("Archive/2026/moved note.md", `first line\n\nmiddle line\n\nlast line${" typed on".repeat(12)}\n`);
+	return `the link elsewhere is now "${(await phone.read("links.md")).trim()}"`;
+});
+
+await check("renaming a folder moves everything in it", async () => {
+	await rename(laptop, "Old folder", "New folder");
+	await onlyHas(["New folder/one.md", "New folder/two.md", "New folder/deep/three.md"], ["Old folder/one.md", "Old folder/two.md", "Old folder/deep/three.md"]);
+	for (const app of apps) await retry(async () => assert.ok(!(await app.exists("Old folder")), `Old folder is still on ${app.name}`));
+});
+
+await check("deleting a note removes it everywhere, and keeps it in the trash", async () => {
+	await openLive("deleted.md", phone);
+	await remove(laptop, "deleted.md");
+	await onlyHas([], ["deleted.md"]);
+	assert.ok(await phone.exists(".trash/deleted.md"));
+	await remove(laptop, "New folder");
+	await onlyHas([], ["New folder/one.md", "New folder/two.md", "New folder/deep/three.md"]);
+});
+
+await check("an offline edit beats a deletion", async () => {
+	stopServer();
+	for (const app of apps) await retry(async () => assert.equal(await app.status(), "Offline"));
+	await remove(laptop, "contested.md");
+	await phone.write("contested.md", "first line\n\nedited offline\n");
+	await sleep(1500);
+	await startServer();
+	await allSaved("contested.md", "first line\n\nedited offline\n");
+});
+
+await check("the command-line tool syncs both ways with Obsidian", async () => {
+	const folder = join(root, "muse");
+	const sync = () => run("node", ["dist/notes-sync.mjs", folder, "--server", SERVER, "--vault", VAULT]);
+	await sync();
+	await openLive("live.md", laptop, phone);
+	const before = await readFile(join(folder, "live.md"), "utf8");
+	assert.equal(before, await laptop.read("live.md"));
+	await writeFile(join(folder, "live.md"), before.replace("last line", "last line from Muse"));
+	await writeFile(join(folder, "Muse note.md"), "written by Muse\n");
+	await rm(join(folder, "undo.md"));
+	await fsRename(join(folder, "both.md"), join(folder, "both, moved by Muse.md"));
+	const began = Date.now();
+	await sync();
+	const took = Date.now() - began;
+	await allSaved("live.md", before.replace("last line", "last line from Muse"));
+	await allSaved("Muse note.md", "written by Muse\n");
+	await onlyHas(["both, moved by Muse.md"], ["both.md", "undo.md"]);
+	return `sync took ${took} ms`;
+});
+
+await check("every device holds identical files, with no conflict copies", async () => {
+	const all = await Promise.all(apps.map((app) => app.files()));
+	assert.deepEqual(all[1], all[0]);
+	assert.deepEqual(all[2], all[0]);
+	assert.deepEqual(Object.keys(all[0]!).filter((path) => path.includes("conflict")), []);
+	for (const app of apps) assert.equal(await app.status(), "Synced");
+	return `${Object.keys(all[0]!).length} files`;
+});
+
+await Promise.all(apps.map((app) => app.quit().catch(() => {})));
+stopServer();
+console.log(failures ? `${failures} failed` : "All passed");
+process.exit(failures ? 1 : 0);

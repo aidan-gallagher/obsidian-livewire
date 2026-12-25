@@ -1,0 +1,9 @@
+{
+	"id": "live-vault-sync",
+	"name": "Live Vault Sync",
+	"version": "0.1.0",
+	"minAppVersion": "1.8.7",
+	"description": "Syncs notes between your devices as you type, through your own Cloudflare Worker.",
+	"author": "Aidan",
+	"isDesktopOnly": false
+}

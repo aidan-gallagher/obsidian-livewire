@@ -1,0 +1,141 @@
+import { inject } from "vitest";
+
+import { Engine } from "../client/engine.ts";
+import type { Files, Remote, Store } from "../client/engine.ts";
+import { LiveRemote } from "../client/live.ts";
+import type { Note, NoteRecord } from "../client/note.ts";
+
+/** A stand-in for Obsidian on one device: files in memory, change events after every write, and a live connection. */
+export class Device {
+	readonly files = new Map<string, string>();
+	readonly trash = new Map<string, string>();
+	readonly errors: string[] = [];
+	storeDelayMs = 0;
+	/** The files shown in editors. Like in Obsidian, an editor follows its file when that moves. */
+	private readonly editors: { path: string }[] = [];
+	private readonly records = new Map<string, NoteRecord>();
+	private readonly vault: string;
+	private readonly server: string;
+	private engine!: Engine;
+	private live!: LiveRemote;
+	private started!: Promise<void>;
+	private connected = Promise.withResolvers<void>();
+
+	constructor(vault: string, files: Record<string, string> = {}, server = inject("server")) {
+		this.vault = vault;
+		this.server = server;
+		for (const [path, text] of Object.entries(files)) this.files.set(path, text);
+		this.restart();
+	}
+
+	/** Starts again with only what was stored, like closing and reopening the app. */
+	restart(): void {
+		this.live?.close();
+		this.live = new LiveRemote(this.server, this.vault, {
+			onConnected: () => this.connected.resolve(),
+			onDisconnected: () => (this.connected = Promise.withResolvers<void>()),
+			onUpdate: (note, version, update) => void this.engine.receive(note, version, update),
+			onCursor: () => {},
+		});
+		this.engine = this.createEngine(this.live);
+		this.started = this.engine.start();
+	}
+
+	async online(): Promise<void> {
+		await this.started;
+		this.live.connect();
+		await this.connected.promise;
+		await this.engine.syncAll();
+	}
+
+	offline(): void {
+		this.live.close();
+	}
+
+	/** An edit saved to the file, by a closed editor or another program. */
+	async save(path: string, text: string): Promise<void> {
+		this.files.set(path, text);
+		await this.engine.fileChanged(path);
+	}
+
+	async rename(from: string, to: string): Promise<void> {
+		this.files.set(to, this.files.get(from)!);
+		this.files.delete(from);
+		for (const editor of this.editors) if (editor.path === from) editor.path = to;
+		await this.engine.fileRenamed(from, to);
+	}
+
+	async delete(path: string): Promise<void> {
+		this.files.delete(path);
+		await this.engine.fileDeleted(path);
+	}
+
+	async open(path: string): Promise<Note> {
+		let opened: Note | undefined;
+		await until(async () => {
+			await this.engine.attach(path, () => this.files.get(path), (note) => (opened = note));
+			return opened !== undefined;
+		});
+		// Obsidian saves what is in the editor a moment after it changes.
+		const editor = { path };
+		this.editors.push(editor);
+		opened!.doc.on("update", () => {
+			this.engine.editorSaving(editor.path, opened!.text);
+			void this.save(editor.path, opened!.text);
+		});
+		return opened!;
+	}
+
+	/** Breaks this device's stored data, as a bug that loses unsent edits would. */
+	forgetPending(): void {
+		for (const record of this.records.values()) record.pending = null;
+	}
+
+	settled(): Promise<void> {
+		return this.engine.settled();
+	}
+
+	private createEngine(remote: Remote): Engine {
+		const files: Files = {
+			list: async () => [...this.files.keys()],
+			read: async (path) => this.files.get(path) ?? null,
+			write: async (path, text, expected) => {
+				if ((this.files.get(path) ?? null) !== expected) return false;
+				this.files.set(path, text);
+				void this.engine.fileChanged(path);
+				return true;
+			},
+			rename: async (from, to) => {
+				if (this.files.has(to)) throw new Error(`${to} already exists`);
+				if (this.files.has(from)) void this.rename(from, to);
+			},
+			trash: async (path) => {
+				this.trash.set(path, this.files.get(path)!);
+				void this.delete(path);
+			},
+		};
+		const store: Store = {
+			list: async () => [...this.records].map(([id, { path, deleted }]) => ({ id, path, deleted })),
+			get: async (id) => structuredClone(this.records.get(id)),
+			set: async (id, record) => {
+				const copy = structuredClone(record);
+				if (this.storeDelayMs) await sleep(this.storeDelayMs);
+				this.records.set(id, copy);
+			},
+			delete: async (id) => void this.records.delete(id),
+		};
+		return new Engine({ files, store, remote, onError: (path, error) => this.errors.push(`${path}: ${String(error)}`) });
+	}
+}
+
+export async function until(check: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<void> {
+	const end = Date.now() + timeoutMs;
+	while (!(await check())) {
+		if (Date.now() > end) throw new Error("Timed out waiting");
+		await sleep(5);
+	}
+}
+
+export function sleep(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}

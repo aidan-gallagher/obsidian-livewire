@@ -1,0 +1,130 @@
+import type { App } from "obsidian";
+
+import type { Files, Store } from "../client/engine.ts";
+import type { NoteRecord } from "../client/note.ts";
+
+const NOTES = "notes";
+/** Lists notes without loading their contents. */
+const SUMMARY = "summary";
+
+export function vaultFiles({ vault, fileManager }: App): Files {
+	let last: Promise<unknown> = Promise.resolve();
+	/** Changes to folders run one at a time, so a folder is never removed while another note is being put in it. */
+	const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+		const result = last.then(work);
+		last = result.catch(() => {});
+		return result;
+	};
+
+	const createParent = async (path: string) => {
+		const folder = path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+		if (folder && !(await vault.adapter.exists(folder))) await vault.createFolder(folder);
+	};
+
+	/** Folders are not synced, so ones that another device emptied would otherwise stay behind. */
+	const removeEmptyFolders = async (path: string) => {
+		for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/", end - 1)) {
+			const folder = path.slice(0, end);
+			// Asks the disk, because Obsidian's own list of folders lags behind and leaves out hidden files.
+			const { files, folders } = await vault.adapter.list(folder);
+			if (files.length + folders.length > 0) return;
+			// Despite its name, the second argument has to be true for Obsidian to remove even an empty folder.
+			await vault.adapter.rmdir(folder, true);
+		}
+	};
+
+	return {
+		list: async () => vault.getMarkdownFiles().map((file) => file.path),
+		async read(path) {
+			const file = vault.getFileByPath(path);
+			return file && (await vault.read(file));
+		},
+		async write(path, text, expected) {
+			const file = vault.getFileByPath(path);
+			if (!file) {
+				if (expected !== null) return false;
+				await inTurn(async () => {
+					await createParent(path);
+					await vault.create(path, text);
+				});
+				return true;
+			}
+			let written = false;
+			await vault.process(file, (current) => {
+				written = current === expected;
+				return written ? text : current;
+			});
+			return written;
+		},
+		rename: (from, to) =>
+			inTurn(async () => {
+				const file = vault.getFileByPath(from);
+				if (!file) return;
+				await createParent(to);
+				// Not `fileManager.renameFile`: links to the note were already updated by the device that moved it.
+				await vault.rename(file, to);
+				await removeEmptyFolders(from);
+			}),
+		trash: (path) =>
+			inTurn(async () => {
+				const file = vault.getFileByPath(path);
+				if (!file) return;
+				await fileManager.trashFile(file);
+				await removeEmptyFolders(path);
+			}),
+	};
+}
+
+/** Lives in this device's app data rather than the vault, so it is never synced or committed with the notes. */
+export class DatabaseStore implements Store {
+	private readonly database: Promise<IDBDatabase>;
+
+	constructor(name: string) {
+		const request = indexedDB.open(name, 1);
+		// IndexedDB cannot index booleans, hence `deletedKey`.
+		request.onupgradeneeded = () => request.result.createObjectStore(NOTES).createIndex(SUMMARY, ["path", "deletedKey"]);
+		this.database = finished(request);
+	}
+
+	async list(): Promise<{ id: string; path: string; deleted: boolean }[]> {
+		const request = (await this.notes("readonly")).index(SUMMARY).openKeyCursor();
+		const found: { id: string; path: string; deleted: boolean }[] = [];
+		return await new Promise((resolve, reject) => {
+			request.onsuccess = () => {
+				const cursor = request.result;
+				if (!cursor) return resolve(found);
+				const [path, deleted] = cursor.key as [string, number];
+				found.push({ id: String(cursor.primaryKey), path, deleted: deleted === 1 });
+				cursor.continue();
+			};
+			request.onerror = () => reject(request.error);
+		});
+	}
+
+	async get(id: string): Promise<NoteRecord | undefined> {
+		return await finished<NoteRecord | undefined>((await this.notes("readonly")).get(id));
+	}
+
+	async set(id: string, record: NoteRecord): Promise<void> {
+		await finished((await this.notes("readwrite")).put({ ...record, deletedKey: record.deleted ? 1 : 0 }, id));
+	}
+
+	async delete(id: string): Promise<void> {
+		await finished((await this.notes("readwrite")).delete(id));
+	}
+
+	private async notes(mode: IDBTransactionMode): Promise<IDBObjectStore> {
+		return (await this.database).transaction(NOTES, mode).objectStore(NOTES);
+	}
+
+	async close(): Promise<void> {
+		(await this.database).close();
+	}
+}
+
+function finished<T>(request: IDBRequest<T>): Promise<T> {
+	return new Promise((resolve, reject) => {
+		request.onsuccess = () => resolve(request.result);
+		request.onerror = () => reject(request.error);
+	});
+}
