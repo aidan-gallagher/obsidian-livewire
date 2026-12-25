@@ -10,8 +10,11 @@ export interface Invitation {
 	code: string;
 }
 
-export function invitationLink({ server, vault, code }: Invitation): string {
-	return `${server}/pair#${new URLSearchParams({ vault, code })}`;
+/** `about` tells whoever opens the link what it is for. Anyone could change it, so it is only for show. */
+export function invitationLink({ server, vault, code }: Invitation, about?: { from: string; name: string }): string {
+	// Long names would make the QR code too fine to scan.
+	const shown = about && { from: about.from.slice(0, 40), name: about.name.slice(0, 40) };
+	return `${server}/pair#${new URLSearchParams({ ...shown, vault, code })}`;
 }
 
 export function readInvitation(link: string): Invitation | undefined {

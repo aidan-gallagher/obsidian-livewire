@@ -94,7 +94,6 @@ await check("starting a vault, then pairing by QR code, works through the screen
 
 	// Read off the screen, like a phone's camera does.
 	await laptop.press("Show QR code");
-	await laptop.see("Waiting for your device…");
 	const qrCode = await laptop.find((page) => page.getByAltText("Pairing QR code"));
 	await qrCode.page().screenshot({ path: `${shots}/qr-laptop.png` });
 	const link = (await run("zbarimg", ["--quiet", "--raw", `${shots}/qr-laptop.png`])).stdout.trim();
@@ -104,6 +103,8 @@ await check("starting a vault, then pairing by QR code, works through the screen
 	const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 	await page.goto(link);
 	await page.screenshot({ path: `${shots}/pair-page.png` });
+	assert.equal(await page.locator("h1").textContent(), "Sync “vault” on this device");
+	assert.match((await page.locator("p").first().textContent())!, /^Laptop invited this one/);
 	const obsidianLink = (await page.getByRole("link", { name: "Open in Obsidian" }).getAttribute("href"))!;
 
 	await phone.openLink(obsidianLink);
@@ -128,9 +129,13 @@ await check("starting a vault, then pairing by QR code, works through the screen
 });
 
 await check("pairing with a copied link works too", async () => {
+	await laptop.press("Show link");
+	const shown = await laptop.find((page) => page.getByLabel("Link", { exact: true }));
 	await laptop.press("Copy link");
-	const waiting = await laptop.see("Waiting for it to connect…");
-	const link = await waiting.page().evaluate(() => navigator.clipboard.readText());
+	const copied = await laptop.see("Copied");
+	await copied.page().screenshot({ path: `${shots}/link-laptop.png` });
+	const link = await copied.page().evaluate(() => navigator.clipboard.readText());
+	assert.equal(link, await shown.inputValue());
 	await tablet.openSettings();
 	await tablet.press("Yes, connect to it");
 	await tablet.fill("Or paste the link here", link);
@@ -138,6 +143,7 @@ await check("pairing with a copied link works too", async () => {
 	await tablet.press("Sync this vault");
 	const status = await tablet.setting("Your notes are up to date", 60_000);
 	await laptop.see("✓ Tablet connected");
+	await laptop.press("Done");
 	assert.deepEqual(await tablet.files(), notes);
 	await tablet.setting("Laptop");
 	await tablet.setting("Phone");

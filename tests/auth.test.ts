@@ -67,7 +67,7 @@ describe("pairing", () => {
 
 	it("connects a device through a link, which works once", async () => {
 		const laptop = await newVault();
-		const link = invitationLink({ ...laptop, code: await invite(laptop) });
+		const link = invitationLink({ ...laptop, code: await invite(laptop) }, { from: "Laptop & co", name: "Notes #1" });
 		const invitation = readInvitation(link)!;
 		const phone = await joinVault(post, invitation, "Phone");
 		expect((await call(phone, list)).status).toBe(200);

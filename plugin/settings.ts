@@ -1,4 +1,5 @@
-import { Menu, Modal, moment, Notice, Platform, PluginSettingTab, setIcon, Setting } from "obsidian";
+import { ButtonComponent, Menu, Modal, moment, Notice, Platform, PluginSettingTab, setIcon, Setting, TextComponent } from "obsidian";
+import type { App } from "obsidian";
 import qrcode from "qrcode-generator";
 
 import { deviceId, invitationLink, readInvitation } from "../client/pairing.ts";
@@ -10,12 +11,12 @@ const SETUP_GUIDE = "https://obsidian-livewire-site.aidangallagher.workers.dev/s
 const REFRESH_MS = 2000;
 const INVITATION_MS = 10 * 60_000;
 
-/** Follows a new device from the moment it is invited. */
+/** An invitation on the screen, until a device uses it. */
 interface Awaited {
 	/** The devices from before the invitation. */
 	known: Set<string>;
 	until: number;
-	show(text: string, connected: boolean): void;
+	modal: InvitationModal;
 }
 
 export class SettingsTab extends PluginSettingTab {
@@ -74,7 +75,7 @@ export class SettingsTab extends PluginSettingTab {
 	private showJoin(): void {
 		const { containerEl, plugin } = this;
 		this.showHeading("Connect to your other device");
-		const [press, then] = Platform.isMobile ? ["Show QR code", "Scan the code with this device's camera"] : ["Copy link", "Open the link on this computer"];
+		const [press, then] = Platform.isMobile ? ["Show QR code", "Scan the code with this device's camera"] : ["Show link", "Open the link on this computer"];
 		const steps = containerEl.createEl("ol");
 		for (const [before, button, after] of [
 			["On your other device, open ", "Settings → Livewire", "."],
@@ -143,10 +144,11 @@ export class SettingsTab extends PluginSettingTab {
 		new Setting(add)
 			.setName("Phone or tablet")
 			.setDesc("Scan a code with its camera.")
-			.addButton((button) =>
-				button.setButtonText("Show QR code").onClick(() => attempt(button.buttonEl, () => this.showCode(connection))),
-			);
-		this.addLinkButton(new Setting(add).setName("Computer"), connection);
+			.addButton((button) => button.setButtonText("Show QR code").onClick(() => attempt(button.buttonEl, () => this.showInvitation(connection, "code"))));
+		new Setting(add)
+			.setName("Computer")
+			.setDesc("Open a link on it.")
+			.addButton((button) => button.setButtonText("Show link").onClick(() => attempt(button.buttonEl, () => this.showInvitation(connection, "link"))));
 
 		void this.watchDevices(this.addGroup("Your devices"), deviceId(connection.token));
 		this.showAdvanced(connection);
@@ -175,49 +177,20 @@ export class SettingsTab extends PluginSettingTab {
 		if (plugin.status === "Error") row.addButton((button) => button.setButtonText("Try again").onClick(() => void plugin.syncAll()));
 	}
 
-	/** Makes a link that adds one device, and tells `show` when a device has used it. */
-	private async invite(connection: Connection, show: Awaited["show"]): Promise<string> {
-		const { live } = this.plugin;
+	/** Shows a link that adds one device, and says so once a device has used it. */
+	private async showInvitation(connection: Connection, as: "code" | "link"): Promise<void> {
+		const { app, live, settings } = this.plugin;
 		if (!live) throw new Error("Not connected");
 		const known = new Set((await live.call("devices", undefined)).map(({ id }) => id));
-		const link = invitationLink({ ...connection, code: await live.call("invite", undefined) });
-		this.awaited = { known, until: Date.now() + INVITATION_MS, show };
-		return link;
-	}
-
-	private async showCode(connection: Connection): Promise<void> {
-		const modal = new InvitationModal(this.app);
-		const link = await this.invite(connection, (text, connected) => modal.show(text, connected));
-		const { awaited } = this;
+		const code = await live.call("invite", undefined);
+		const link = invitationLink({ ...connection, code }, { from: settings.device, name: app.vault.getName() });
+		const modal = new InvitationModal(app, link, as);
+		const awaited = { known, until: Date.now() + INVITATION_MS, modal };
+		this.awaited = awaited;
 		modal.onClose = () => {
 			if (this.awaited === awaited) this.awaited = undefined;
 		};
-		modal.showCode(link);
 		modal.open();
-	}
-
-	private addLinkButton(row: Setting, connection: Connection): void {
-		row.setDesc("Open a link on it.");
-		let ready: string | undefined;
-		row.addButton((button) =>
-			button.setButtonText("Copy link").onClick(() =>
-				attempt(button.buttonEl, async () => {
-					const link = ready ?? (await this.invite(connection, (text) => row.setDesc(text)));
-					ready = undefined;
-					try {
-						await navigator.clipboard.writeText(link);
-					} catch {
-						// iPhones only allow copying straight after a tap, and making the link took too long.
-						ready = link;
-						button.setButtonText("Tap again to copy");
-						return;
-					}
-					button.setButtonText("Copied");
-					window.setTimeout(() => button.setButtonText("Copy link"), 3000);
-					row.setDesc("Open it on the other computer within ten minutes, and keep it private. Waiting for it to connect…");
-				}),
-			),
-		);
 	}
 
 	/** Keeps the list of devices current until the screen closes. */
@@ -256,12 +229,10 @@ export class SettingsTab extends PluginSettingTab {
 		if (!awaited) return;
 		const added = devices.find(({ id }) => !awaited.known.has(id));
 		if (added && isConnected(added)) {
-			awaited.show(`✓ ${added.name} connected`, true);
+			awaited.modal.finish(`✓ ${added.name} connected`, "It now stays in step with your other devices by itself.");
 			this.awaited = undefined;
-		} else if (added) {
-			awaited.show(`${added.name} joined. Waiting for it to sync…`, false);
 		} else if (Date.now() > awaited.until) {
-			awaited.show("This has expired. Make a new one to add a device.", false);
+			awaited.modal.finish("This has expired", "To add a device, close this and make a new one.");
 			this.awaited = undefined;
 		}
 	}
@@ -359,28 +330,54 @@ function ask(plugin: Livewire, title: string, text: string, action: string, work
 }
 
 class InvitationModal extends Modal {
-	private readonly progress = createEl("p", { text: "Waiting for your device…", attr: { role: "status" } });
+	constructor(app: App, link: string, as: "code" | "link") {
+		super(app);
+		if (as === "code") this.showCode(link);
+		else this.showLink(link);
+		const notes = this.contentEl.createEl("ul");
+		notes.setCssStyles({ color: "var(--text-muted)", fontSize: "var(--font-ui-small)", marginBottom: "0" });
+		notes.createEl("li", { text: "Works once, within 10 minutes" });
+		notes.createEl("li", { text: "Keep it private, as it gives access to your notes" });
+	}
 
-	showCode(link: string): void {
-		this.setTitle("Scan this with your phone's camera");
+	private showCode(link: string): void {
+		this.setTitle("Scan with your phone's camera");
 		const code = qrcode(0, "M");
 		code.addData(link);
 		code.make();
 		// White behind the code, because cameras cannot read it on a dark theme.
 		const image = this.contentEl.createEl("img", { attr: { src: code.createDataURL(6, 24), alt: "Pairing QR code" } });
 		image.setCssStyles({ display: "block", margin: "0 auto", width: "min(100%, 320px)", imageRendering: "pixelated" });
-		this.contentEl.append(this.progress);
-		this.progress.setCssStyles({ textAlign: "center", fontWeight: "var(--font-semibold)" });
-		const warning = this.contentEl.createEl("p", { text: "Works once, for ten minutes. Anyone who scans it gets your notes, so don't share it." });
-		warning.setCssStyles({ textAlign: "center", color: "var(--text-muted)", fontSize: "var(--font-ui-small)" });
 	}
 
-	show(text: string, connected: boolean): void {
-		this.progress.setText(text);
-		if (!connected) return;
-		this.setTitle(text);
+	private showLink(link: string): void {
+		this.setTitle("Open this on the new computer");
+		const row = this.contentEl.createDiv();
+		row.setCssStyles({ display: "flex", gap: "var(--size-4-2)" });
+		const field = new TextComponent(row).setValue(link).inputEl;
+		field.readOnly = true;
+		field.ariaLabel = "Link";
+		field.setCssStyles({ flex: "1", minWidth: "0" });
+		field.addEventListener("focus", () => field.select());
+		const button = new ButtonComponent(row).setButtonText("Copy link").setCta();
+		button.onClick(async () => {
+			try {
+				await navigator.clipboard.writeText(link);
+			} catch {
+				field.focus();
+				new Notice("Obsidian could not copy the link. It is selected, so you can copy it yourself.");
+				return;
+			}
+			button.setButtonText("Copied");
+			window.setTimeout(() => button.setButtonText("Copy link"), 3000);
+		});
+	}
+
+	/** Replaces the invitation, which no longer works. */
+	finish(title: string, text: string): void {
+		this.setTitle(title);
 		this.contentEl.empty();
-		this.contentEl.createEl("p", { text: "It now stays in step with your other devices by itself." });
+		this.contentEl.createEl("p", { text });
 		new Setting(this.contentEl).addButton((button) =>
 			button
 				.setButtonText("Done")

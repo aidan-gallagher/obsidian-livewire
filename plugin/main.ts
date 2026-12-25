@@ -166,8 +166,8 @@ export default class Livewire extends Plugin {
 				this.setStatus("Offline");
 				editors.hideCursors();
 			},
-			onRemoved: () => {
-				void this.connect(undefined);
+			onRemoved: async () => {
+				await this.connect(undefined);
 				new Notice("This device was removed from the vault, so it no longer syncs. Your notes are still here.", 0);
 			},
 			onUpdate: (note, version, update) => void engine.receive(note, version, update),
