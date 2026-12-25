@@ -18,6 +18,11 @@ describe("starting a vault", () => {
 		await expect(createVault(post, server, "wrong", "Laptop")).rejects.toThrow("setup code is wrong");
 		const forged = await new Auth("x".repeat(40)).setupCode();
 		await expect(createVault(post, server, forged, "Laptop")).rejects.toThrow("setup code is wrong");
+		await expect(createVault(post, server, "x".repeat(40), "Laptop")).rejects.toThrow("setup code is wrong");
+	});
+
+	it("accepts the server's key as well", async () => {
+		expect(await createVault(post, inject("server"), SERVER_KEY, "Laptop")).toHaveProperty("token");
 	});
 });
 

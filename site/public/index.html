@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Livewire: live sync for Obsidian</title>
+<meta name="description" content="Type a note on your laptop and watch it appear on your phone, like Google Docs. Your notes stay as ordinary files, and sync through a server you own.">
+<meta property="og:title" content="Livewire: live sync for Obsidian">
+<meta property="og:description" content="Type a note on your laptop and watch it appear on your phone, like Google Docs.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M3 10c9 0 5 14 13 14s4-14 13-14' fill='none' stroke='%23f0ae00' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preload" href="/fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+	<a class="name" href="/">
+		<svg viewBox="0 0 32 24" aria-hidden="true"><path d="M2 6c10 0 6 13 14 13S20 6 30 6"/></svg>Livewire
+	</a>
+	<nav>
+		<a href="#set-up">Set it up</a>
+		<a href="https://github.com/aidan-gallagher/obsidian-livewire">Code on GitHub</a>
+	</nav>
+</header>
+
+<main>
+<section class="hero">
+	<h1>Your Obsidian notes, live on every device</h1>
+	<p class="lead">Type on your laptop and watch it appear on your phone, like Google Docs. Your notes stay as ordinary files on each device, and they sync through a server you own.</p>
+	<p class="actions"><a class="button" href="#set-up">Set it up</a></p>
+</section>
+
+<section class="demo" aria-label="Demo">
+	<div class="device laptop">
+		<p class="label">Laptop</p>
+		<div class="screen">
+			<p class="file">Camping trip</p>
+			<div class="note"><div class="ink" aria-hidden="true"></div><textarea spellcheck="false" autocomplete="off" aria-label="The note on the laptop. What you type also appears on the phone."></textarea></div>
+		</div>
+	</div>
+	<div class="wire" aria-hidden="true">
+		<svg viewBox="0 0 120 60"><path id="wire" d="M0 18C40 18 30 48 60 48S80 18 120 18"/><circle r="6" class="pulse"><animateMotion dur="0.32s" begin="indefinite" calcMode="linear" keyPoints="0;1" keyTimes="0;1"><mpath href="#wire"/></animateMotion></circle></svg>
+	</div>
+	<div class="device phone">
+		<p class="label">Phone</p>
+		<div class="screen">
+			<p class="file">Camping trip</p>
+			<div class="note"><div class="ink" aria-hidden="true"></div><textarea spellcheck="false" autocomplete="off" aria-label="The note on the phone. What you type also appears on the laptop."></textarea></div>
+		</div>
+	</div>
+	<p class="hint">Click either note and type. This demo runs in your browser and saves nothing.</p>
+</section>
+
+<section class="compare">
+	<h2>Like Google Docs, but the files are yours</h2>
+	<p>You get the live part of Google Docs. The difference is where your notes live.</p>
+	<table>
+		<thead><tr><th scope="col"></th><th scope="col">Google Docs</th><th scope="col">Livewire</th></tr></thead>
+		<tbody>
+			<tr><th scope="row">See typing as it happens</th><td>Yes</td><td>Yes</td></tr>
+			<tr><th scope="row">See each device's cursor</th><td>Yes</td><td>Yes</td></tr>
+			<tr><th scope="row">Edit the same note in two places</th><td>Yes</td><td>Yes, and both edits are kept</td></tr>
+			<tr><th scope="row">Work offline</th><td>If you turn it on first</td><td>Always. It merges when you're back online</td></tr>
+			<tr><th scope="row">What a note is</th><td>A document on Google's servers</td><td>A Markdown file on each device</td></tr>
+			<tr><th scope="row">Who runs the server</th><td>Google</td><td>You, on your Cloudflare account</td></tr>
+			<tr><th scope="row">Pictures</th><td>Yes</td><td class="no">Not yet</td></tr>
+			<tr><th scope="row">Version history</th><td>Yes</td><td class="no">Not yet</td></tr>
+			<tr><th scope="row">Share one note with someone</th><td>Yes</td><td class="no">No. Each device gets the whole vault</td></tr>
+		</tbody>
+	</table>
+</section>
+
+<section class="setup" id="set-up">
+	<h2>Set it up</h2>
+	<p>You start your own server once, then connect each device to it. You need <a href="https://obsidian.md">Obsidian</a>, plus free <a href="https://dash.cloudflare.com/sign-up">Cloudflare</a> and <a href="https://github.com/signup">GitHub</a> accounts. Cloudflare's free plan covers what Livewire uses, with daily limits.</p>
+	<p class="warning"><b>Livewire is new.</b> Try it on a vault with a few test notes first, and keep a backup of anything you care about.</p>
+
+	<ol class="steps">
+		<li>
+			<h3>Start your server</h3>
+			<p>Press the button and sign in. Keep the settings it suggests. Cloudflare copies Livewire into your GitHub account and puts it online.</p>
+			<p><a class="button" href="https://deploy.workers.cloudflare.com/?url=https://github.com/aidan-gallagher/obsidian-livewire">Deploy to Cloudflare</a></p>
+			<p>When it's done, open your new server's address. It ends in <code>workers.dev</code>. If you see an error, wait a minute and reload.</p>
+		</li>
+		<li>
+			<h3>Give it a key</h3>
+			<p>The page you just opened makes a key and shows you where to put it in Cloudflare. The key is your server's password, so save it in your password manager.</p>
+			<p>Reload the page when you've added the key. It should say <b>Your Livewire server is ready</b>.</p>
+		</li>
+		<li>
+			<h3>Install the plugin</h3>
+			<p>Livewire isn't in Obsidian's plugin list yet, so another plugin called BRAT installs it.</p>
+			<ol>
+				<li>In Obsidian, open <b>Settings → Community plugins</b>, then install <b>BRAT</b> and turn it on.</li>
+				<li>In BRAT's settings, choose <b>Add beta plugin</b> and enter <span class="copy"><code>aidan-gallagher/obsidian-livewire</code><button type="button">Copy</button></span></li>
+			</ol>
+		</li>
+		<li>
+			<h3>Connect your first device</h3>
+			<p>Open <b>Settings → Livewire</b>. Enter your server's address as the <b>Server</b> and your key as the <b>Setup code</b>, then press <b>Start</b>. You're connected when it says <b>Synced</b>.</p>
+		</li>
+		<li>
+			<h3>Add your phone</h3>
+			<ol>
+				<li>In Obsidian on the phone, make a new, empty vault. Install <b>BRAT</b> and turn it on, as in step 3.</li>
+				<li>On your first device, go to <b>Settings → Livewire</b> and press <b>Show QR code</b>.</li>
+				<li>Scan it with the phone's camera and open the link.</li>
+				<li>On that page, tap <b>add Livewire</b>, then <b>Add plugin</b>.</li>
+				<li>Go back to the page and tap <b>Open in Obsidian</b>, then <b>Sync this vault</b>.</li>
+			</ol>
+			<p>Your notes arrive in a few seconds. Do the same for every other device.</p>
+		</li>
+	</ol>
+
+	<details>
+		<summary>Set up the server from a terminal instead</summary>
+		<p>This replaces steps 1 and 2. You need Node.js 22.18 or later.</p>
+		<pre><code>git clone https://github.com/aidan-gallagher/obsidian-livewire
+cd obsidian-livewire
+npm install
+npx cf auth login
+npm run --silent setup-code
+npm run deploy -- --secrets-file ~/.config/obsidian-livewire/secrets.json</code></pre>
+		<p>The fifth command makes your key and prints a setup code. The last one prints your server's address. Use both in step 4.</p>
+	</details>
+</section>
+
+<section>
+	<h2>If something goes wrong</h2>
+	<dl>
+		<dt>“Unrecognized URI action: livewire”</dt>
+		<dd>Livewire isn't installed or turned on in the vault that's open. Plugins are separate for each vault. Check <b>Settings → Community plugins</b>.</dd>
+		<dt>“This pairing link was already used or has expired”</dt>
+		<dd>A QR code works once, for ten minutes. Press <b>Show QR code</b> again for a new one.</dd>
+		<dt>A device says “Not connected”</dt>
+		<dd>Scan a new QR code to reconnect it. If Obsidian crashes soon after you connect, it can forget the connection. The notes on the device aren't affected.</dd>
+	</dl>
+	<p>For anything else, <a href="https://github.com/aidan-gallagher/obsidian-livewire/issues">open an issue on GitHub</a>.</p>
+</section>
+
+<section>
+	<h2>Before you rely on it</h2>
+	<ul>
+		<li><b>Only notes sync.</b> Pictures, PDFs and other files stay on the device they're on.</li>
+		<li><b>It has no version history.</b> A note deleted on one device goes to the trash on the others.</li>
+		<li><b>Your server can read your notes.</b> They're encrypted on the way there, but not end to end.</li>
+		<li><b>Anyone with your key can open every vault on the server.</b> If you lose a device, remove it under <b>Settings → Livewire</b>. It keeps the notes it already has.</li>
+		<li><b>Your server doesn't update itself.</b> BRAT updates the plugin, but your copy of the server stays as it is until you update it.</li>
+		<li><b>It's had little use so far.</b> Automated tests run it on three copies of Obsidian. In real life it's been used on one laptop and one phone.</li>
+	</ul>
+</section>
+</main>
+
+<footer>
+	<p>Livewire is free and open source under the MIT licence. The code is <a href="https://github.com/aidan-gallagher/obsidian-livewire">on GitHub</a>.</p>
+	<p>It's an independent project, not made or endorsed by Obsidian, Cloudflare or Google.</p>
+</footer>
+<script src="/demo.js"></script>
+</body>
+</html>

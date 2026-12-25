@@ -17,7 +17,7 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 
 	constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
 		super(ctx, env);
-		this.auth = new Auth(env.SERVER_KEY);
+		this.auth = new Auth(env.SERVER_KEY ?? "");
 		ctx.storage.sql.exec(`
 			CREATE TABLE IF NOT EXISTS notes (
 				id TEXT PRIMARY KEY, path TEXT NOT NULL, version INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, state BLOB

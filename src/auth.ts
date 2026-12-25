@@ -1,6 +1,7 @@
 import { fromBase64UrlEncoded, toBase64UrlEncoded } from "lib0/buffer";
 
 const INVITE_MS = 10 * 60 * 1000;
+export const MIN_KEY_LENGTH = 32;
 
 /**
  * Makes and checks credentials. All of them are signed with the server's key, so a made-up one is
@@ -10,7 +11,7 @@ export class Auth {
 	private readonly key: Promise<CryptoKey>;
 
 	constructor(secret: string) {
-		if (secret.length < 32) throw new Error("SERVER_KEY has to be at least 32 characters");
+		if (secret.length < MIN_KEY_LENGTH) throw new Error(`SERVER_KEY has to be at least ${MIN_KEY_LENGTH} characters`);
 		const algorithm = { name: "HMAC", hash: "SHA-256" };
 		this.key = crypto.subtle.importKey("raw", new TextEncoder().encode(secret), algorithm, false, ["sign", "verify"]);
 	}
@@ -20,8 +21,10 @@ export class Auth {
 		return this.sign("setup");
 	}
 
-	isSetupCode(code: unknown): Promise<boolean> {
-		return this.verify("setup", code);
+	/** The key itself is accepted too, so setting up a server needs no tool that works out the code. */
+	async isSetupCode(code: unknown): Promise<boolean> {
+		if (await this.verify("setup", code)) return true;
+		return typeof code === "string" && code.length >= MIN_KEY_LENGTH && this.verify("setup", await new Auth(code).setupCode());
 	}
 
 	async deviceToken(vault: string, device: string): Promise<string> {

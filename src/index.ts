@@ -1,5 +1,5 @@
-import { Auth } from "./auth.ts";
-import { pairPage } from "./pair-page.ts";
+import { Auth, MIN_KEY_LENGTH } from "./auth.ts";
+import { homePage, pairPage } from "./pages.ts";
 import { API, REMOVED, SOCKET_PROTOCOL } from "./protocol.ts";
 import type { Call } from "./protocol.ts";
 
@@ -10,9 +10,13 @@ const refuse = (error: string) => Response.json({ error }, { status: 401 });
 export default {
 	async fetch(request, env, ctx) {
 		const { pathname } = new URL(request.url);
+		const key = env.SERVER_KEY ?? "";
+		const hasKey = key.length >= MIN_KEY_LENGTH;
+		if (pathname === "/") return homePage(hasKey);
 		if (pathname === "/pair") return pairPage();
+		if (!hasKey) return Response.json({ error: "This server has no key yet. Open its address in a browser to finish setting it up" }, { status: 503 });
 
-		const auth = new Auth(env.SERVER_KEY);
+		const auth = new Auth(key);
 		if (pathname === API && request.method === "POST") {
 			const { code, device } = await readJson(request);
 			if (!(await auth.isSetupCode(code))) return refuse("The setup code is wrong");

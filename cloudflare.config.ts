@@ -8,8 +8,8 @@ export default defineConfig(({ mode }) => ({
 		compatibilityDate: "2026-11-10",
 		entrypoint,
 		env: {
-			/** Signs the setup code, invitations and device tokens. Changing it disconnects every device. */
-			SERVER_KEY: bindings.secret(),
+			// Left out of real deploys: a new server could not be deployed at all before it has this key.
+			SERVER_KEY: mode !== "production" && bindings.secret(),
 		},
 		exports: {
 			Vault: exports.durableObject({ storage: "sqlite" }),
