@@ -148,7 +148,7 @@ export class SettingsTab extends PluginSettingTab {
 			);
 		this.addLinkButton(new Setting(add).setName("Computer"), connection);
 
-		void this.watchDevices(this.addGroup("Devices"), deviceId(connection.token));
+		void this.watchDevices(this.addGroup("Your devices"), deviceId(connection.token));
 		this.showAdvanced(connection);
 	}
 
