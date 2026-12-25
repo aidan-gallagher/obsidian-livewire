@@ -34,6 +34,6 @@ npm run --silent build:plugin
 gh repo clone "$public" "$work" -- --quiet
 cp plugin/public/* dist/plugin/manifest.json "$work/"
 git -C "$work" add -A
-git -C "$work" -c user.name=aidan-gallagher -c user.email=67737561+aidan-gallagher@users.noreply.github.com commit --quiet --allow-empty -m "$version"
+git -C "$work" -c user.name="$(git config user.name)" -c user.email="$(git config user.email)" commit --quiet --allow-empty -m "$version"
 git -C "$work" push --quiet origin HEAD:main
 gh release create "$version" dist/plugin/main.js dist/plugin/manifest.json --repo "$public" --target main --title "$version" --notes "Built plugin, version $version"
