@@ -1,0 +1,14 @@
+---
+/** Text to copy: commands, or instructions for an agent. */
+interface Props {
+	text: string;
+	/** For text that isn't commands. */
+	prose?: boolean;
+}
+const { text, prose = false } = Astro.props;
+---
+
+<div class:list={["copy", "block", { prose }]}>
+	{text.split("\n").map((line) => <code>{line}</code>)}
+	<button type="button" data-text={text}>Copy</button>
+</div>

@@ -1,20 +1,7 @@
 ---
 import Demo from "../components/Demo.astro";
-import Next from "../components/Next.astro";
 import Shot from "../components/Shot.astro";
 import Page from "../layouts/Page.astro";
-
-const COMPARISON = [
-	["See typing as it happens", "Yes", "Yes"],
-	["See the other device's cursor", "Yes", "Yes"],
-	["Edit one note in two places", "Yes", "Yes, and both edits are kept"],
-	["Work offline", "If you turn it on first", "Always"],
-	["What a note is", "A document on Google's servers", "A Markdown file on each device"],
-	["Who runs the server", "Google", "You, on your Cloudflare account"],
-	["Pictures", "Yes", "Not yet"],
-	["Version history", "Yes", "Not yet"],
-	["Share one note with someone", "Yes", "No, each device gets the whole vault"],
-];
 ---
 
 <Page
@@ -23,10 +10,6 @@ const COMPARISON = [
 >
 	<div slot="intro" class="wide hero">
 		<h1>Your Obsidian notes, live on every device</h1>
-		<div class="pitch">
-			<p class="lead">Type on your laptop and watch it appear on your phone, like Google Docs. Your notes stay as ordinary files, and sync through a server you own.</p>
-			<p class="actions"><a class="button" href="/set-up">Set it up</a><a class="button quiet" href="/how-it-works">How it works</a></p>
-		</div>
 		<Demo play="story" />
 	</div>
 
@@ -40,18 +23,4 @@ const COMPARISON = [
 			<Shot name="phone" width={210} alt="The same camping list in Obsidian on a phone. A green marker shows where the laptop is typing." />
 		</div>
 	</section>
-
-	<section class="wide">
-		<h2>Like Google Docs, but the files are yours</h2>
-		<table class="compare">
-			<thead><tr><td></td><th scope="col">Google Docs</th><th scope="col">Livewire</th></tr></thead>
-			<tbody>
-				{COMPARISON.map(([what, docs, livewire]) => (
-					<tr><th scope="row">{what}</th><td>{docs}</td><td class:list={{ no: /^No/.test(livewire!) }}>{livewire}</td></tr>
-				))}
-			</tbody>
-		</table>
-	</section>
-
-	<Next href="/how-it-works" title="How it works" text="What happens between one device and the other, and where your notes are kept." />
 </Page>

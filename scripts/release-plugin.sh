@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publishes the built plugin as a GitHub release, so BRAT can install and update it. Raise the version in manifest.json first.
+# Publishes the built plugin and command as a GitHub release, so BRAT can install and update the plugin. Raise the version in manifest.json first.
 set -euo pipefail
 
 # ---------------------------------------------------------------------------- #
@@ -23,5 +23,5 @@ fi
 # ---------------------------------------------------------------------------- #
 npm run --silent typecheck > /dev/null
 npm test > /dev/null
-npm run --silent build:plugin
-gh release create "$version" dist/plugin/main.js dist/plugin/manifest.json --target main --title "$version" --generate-notes
+npm run --silent build
+gh release create "$version" dist/plugin/main.js dist/plugin/manifest.json dist/livewire.mjs --target main --title "$version" --generate-notes

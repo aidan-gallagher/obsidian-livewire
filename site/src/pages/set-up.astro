@@ -1,43 +1,48 @@
 ---
+import Commands from "../components/Commands.astro";
 import Copy from "../components/Copy.astro";
 import Shot from "../components/Shot.astro";
 import Step from "../components/Step.astro";
 import Page from "../layouts/Page.astro";
 
 const REPO = "aidan-gallagher/obsidian-livewire";
+const SERVER = `git clone https://github.com/${REPO}
+cd obsidian-livewire
+npm install
+npx cf auth login
+npm run --silent key
+npm run deploy -- --secrets-file ~/.config/obsidian-livewire/secrets.json`;
+const PAIR = `curl -LO https://github.com/${REPO}/releases/latest/download/livewire.mjs
+node livewire.mjs pair notes 'your link' --name Agent`;
+const SYNC = "node livewire.mjs sync notes";
+const INSTRUCTIONS = `My notes are Markdown files in the "notes" folder. Run "${SYNC}" before you read them, and again after you change them. Don't touch the ".livewire" folder inside it.`;
 ---
 
-<Page title="Set it up · Livewire" description="Start your own Livewire server, install the plugin in Obsidian, and connect your laptop and phone. No terminal needed.">
+<Page title="Set it up · Livewire" description="Start your own Livewire server, install the plugin in Obsidian, and connect your laptop and phone. Or sync a folder for an AI agent.">
 	<div slot="intro" class="wide doc-intro">
 		<h1>Set it up</h1>
-		<p class="lead">You start your own server once, then connect each device to it. You don't need a terminal.</p>
+		<nav class="ways" aria-label="Ways to set it up">
+			<a href="#obsidian"><b>With Obsidian</b> for laptops, phones and tablets</a>
+			<a href="#agent"><b>Without Obsidian</b> for AI agents and servers</a>
+		</nav>
 	</div>
 
-	<section class="wide setup">
-		<div class="before">
-			<div>
-				<h2>What you need</h2>
-				<ul>
-					<li><a href="https://obsidian.md">Obsidian</a> on each device</li>
-					<li>A free <a href="https://dash.cloudflare.com/sign-up">Cloudflare</a> account, to run your server. The free plan covers what Livewire uses, with daily limits</li>
-					<li>A free <a href="https://github.com/signup">GitHub</a> account, where Cloudflare keeps your copy of the code</li>
-				</ul>
-			</div>
-			<p class="warning"><b>Livewire is new.</b> Try it on a vault with a few test notes first, and keep a backup of anything you care about. <a href="#limits">See what it can't do yet</a>.</p>
-		</div>
+	<section class="wide way" id="obsidian">
+		<p>You start your own server once, then connect each device to it. You need <a href="https://obsidian.md">Obsidian</a>, plus free <a href="https://dash.cloudflare.com/sign-up">Cloudflare</a> and <a href="https://github.com/signup">GitHub</a> accounts.</p>
+		<p class="warning"><b>Livewire is new.</b> Try it with a few test notes first, and keep a backup. <a href="#limits">See what it can't do yet</a>.</p>
 
 		<ol class="steps">
-			<Step title="Start your server">
+			<Step tick title="Start your server">
 				<p>Press the button and sign in. Keep the settings it suggests. Cloudflare copies Livewire into your GitHub account and puts it online.</p>
 				<p><a class="button" href={`https://deploy.workers.cloudflare.com/?url=https://github.com/${REPO}`} target="_blank" rel="noopener">Deploy to Cloudflare</a></p>
 				<p>When it's done, open your new server's address. It ends in <code>workers.dev</code>. If you see an error, wait a minute and reload.</p>
 			</Step>
-			<Step title="Give it a key">
+			<Step tick title="Give it a key">
 				<p>The page you just opened makes a key and shows you where to put it in Cloudflare. The key is your server's password, so save it in your password manager.</p>
 				<p>Reload the page when you've added the key. It should say <b>Your Livewire server is ready</b>.</p>
 				<Shot slot="picture" name="key" width={420} alt="A new server's page: “Give your server a key”, with a key to copy and four steps for adding it in the Cloudflare dashboard." />
 			</Step>
-			<Step title="Install the plugin">
+			<Step tick title="Install the plugin">
 				<p>Livewire isn't in Obsidian's plugin list yet, so another plugin called BRAT installs it.</p>
 				<ol>
 					<li>In Obsidian, open <b>Settings → Community plugins</b>, then install <a href="obsidian://show-plugin?id=obsidian42-brat">BRAT</a> and turn it on.</li>
@@ -48,11 +53,11 @@ const REPO = "aidan-gallagher/obsidian-livewire";
 				<p class="aside">If the button does nothing, choose <b>Add beta plugin</b> in BRAT's settings, enter <Copy text={REPO} />, pick <b>Latest version</b> and press <b>Add plugin</b>. Nothing happens if you don't pick a version.</p>
 				<Shot slot="picture" name="brat" width={420} alt="BRAT's window for adding a plugin, with Livewire's GitHub name filled in." />
 			</Step>
-			<Step title="Connect your first device">
+			<Step tick title="Connect your first device">
 				<p>Open <b>Settings → Livewire</b> and press <b>No, this is my first</b>. Enter your server's address and key, then press <b>Start</b>. You're connected when it says <b>Your notes are up to date</b>.</p>
 				<Shot slot="picture" name="settings" width={560} alt="Livewire's settings, with the server's address and key filled in, above a Start button." />
 			</Step>
-			<Step title="Add your other devices">
+			<Step tick title="Add your other devices">
 				<ol>
 					<li>In Obsidian on the new device, make a new, empty vault. Install <b>BRAT</b> and turn it on, as in step 3.</li>
 					<li>On your first device, go to <b>Settings → Livewire</b>. For a phone or tablet, press <b>Show QR code</b> and scan it. For a computer, press <b>Copy link</b> and open the link there.</li>
@@ -70,20 +75,12 @@ const REPO = "aidan-gallagher/obsidian-livewire";
 
 		<details>
 			<summary>Set up the server from a terminal instead</summary>
-			<p>This replaces steps 1 and 2. You need Node.js 22.18 or later.</p>
-			<pre><code>{`git clone https://github.com/${REPO}
-cd obsidian-livewire
-npm install
-npx cf auth login
-npm run --silent key
-npm run deploy -- --secrets-file ~/.config/obsidian-livewire/secrets.json`}</code></pre>
+			<p>This replaces steps 1 and 2, and doesn't need a GitHub account. You need Node.js 22.18 or later.</p>
+			<Commands text={SERVER} />
 			<p>The fifth command makes your key and prints it. The last one prints your server's address. Use both in step 4.</p>
 		</details>
-	</section>
-
-	<div class="wide notes">
-		<section>
-			<h2>If something goes wrong</h2>
+		<details>
+			<summary>If something goes wrong</summary>
 			<dl>
 				<dt>“Unrecognized URI action: livewire”</dt>
 				<dd>Livewire isn't installed or turned on in the vault that's open. Plugins are separate for each vault. Check <b>Settings → Community plugins</b>.</dd>
@@ -93,21 +90,51 @@ npm run deploy -- --secrets-file ~/.config/obsidian-livewire/secrets.json`}</cod
 				<dd>Open <b>Settings → Livewire</b> on it, which says what is wrong. If it asks whether you already use Livewire, connect it again with a new QR code or link. Its notes aren't affected.</dd>
 			</dl>
 			<p>For anything else, <a href={`https://github.com/${REPO}/issues`}>open an issue on GitHub</a>.</p>
-		</section>
-		<section id="limits">
-			<h2>What it can't do yet</h2>
-			<ul>
+		</details>
+		<details>
+			<summary>What it can't do yet</summary>
+			<ul id="limits">
 				<li><b>Only notes sync.</b> Pictures, PDFs and other files stay on the device they're on.</li>
 				<li><b>There's no version history.</b> You can't go back to how a note was yesterday.</li>
 				<li><b>Your server can read your notes.</b> They're encrypted on the way there, but not end to end.</li>
 				<li><b>Your server doesn't update itself.</b> BRAT updates the plugin, but your copy of the server stays as it is until you update it.</li>
 				<li><b>It's had little use so far.</b> Automated tests run it on three copies of Obsidian. In real life it's been used on one laptop and one phone.</li>
 			</ul>
-		</section>
-	</div>
+		</details>
+	</section>
+
+	<section class="wide way" id="agent">
+		<p>Livewire can also sync an ordinary folder. <a href="#obsidian">Set it up in Obsidian</a> first, because that's where the link comes from. The other machine needs Node.js 22 or later.</p>
+		<p class="warning"><b>An agent gets every note in the vault,</b> and can change or delete them. If that's too much, give it a vault of its own.</p>
+
+		<ol class="steps">
+			<Step title="Copy a link">
+				<p>In Obsidian, go to <b>Settings → Livewire</b> and press <b>Copy link</b>. It works once, for ten minutes.</p>
+			</Step>
+			<Step title="Connect a folder">
+				<p>Run this on the other machine, with your link between the quotes. It downloads the <code>livewire</code> command and connects a new folder called <code>notes</code>.</p>
+				<Commands text={PAIR} />
+			</Step>
+			<Step title="Sync it">
+				<p>This fetches your notes and sends back any changes, then stops. Nothing syncs between runs.</p>
+				<Commands text={SYNC} />
+			</Step>
+			<Step title="Tell your agent">
+				<p>Add this to its instructions:</p>
+				<Commands prose text={INSTRUCTIONS} />
+				<p>To cut it off later, remove it under <b>Settings → Livewire</b> in Obsidian. It keeps the notes it already has.</p>
+			</Step>
+		</ol>
+	</section>
 </Page>
 
 <script>
+	/** The styles show the chosen way. This tells screen readers which one it is. */
+	const ways = document.querySelectorAll<HTMLAnchorElement>(".ways a");
+	const mark = () => ways.forEach((way) => way.setAttribute("aria-current", String((way.hash === "#agent") === (location.hash === "#agent"))));
+	addEventListener("hashchange", mark);
+	mark();
+
 	/** Remembers which steps are done, for someone who is moving between a laptop, a phone and three websites. */
 	const KEY = "steps-done";
 	const boxes = [...document.querySelectorAll<HTMLInputElement>(".steps .done input")];

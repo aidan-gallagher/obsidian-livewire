@@ -3,10 +3,6 @@ layout: ../layouts/Doc.astro
 title: How it works
 description: What happens between typing a letter on one device and seeing it on another, how edits merge, and where your notes are kept.
 lead: Every device keeps its own copy of your notes. A small server in the middle passes changes between them.
-next:
-  href: /set-up
-  title: Set it up
-  text: Start your own server and connect your devices, in five steps.
 ---
 
 import Demo from "../components/Demo.astro";
@@ -79,7 +75,7 @@ Your notes are encrypted on their way to the server. They aren't encrypted end t
 
 ## Without Obsidian
 
-A small command called `livewire` syncs an ordinary folder with a vault. You can use it on a server, or to give an AI agent your notes. Each run syncs once and stops. The [readme](https://github.com/aidan-gallagher/obsidian-livewire#sync-a-folder-without-obsidian) shows how.
+A small command called `livewire` syncs an ordinary folder with a vault. You can use it on a server, or to [give an AI agent your notes](/set-up#agent). Each run syncs once and stops.
 
 ## Read the code
 

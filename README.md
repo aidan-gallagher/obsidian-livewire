@@ -23,11 +23,12 @@ Livewire is an early version. It syncs notes only, without pictures or version h
 The `livewire` command syncs a plain folder once and exits, for a server or an AI agent. In **Settings → Livewire** in Obsidian, press **Copy link**, then:
 
 ```bash
-npm install
-npm run build
-node dist/livewire.mjs pair ./some-folder '<link>'
-node dist/livewire.mjs sync ./some-folder
+curl -LO https://github.com/aidan-gallagher/obsidian-livewire/releases/latest/download/livewire.mjs
+node livewire.mjs pair notes '<link>'
+node livewire.mjs sync notes
 ```
+
+It needs Node.js 22 or later. The website shows [how to set it up for an agent](https://obsidian-livewire-site.aidangallagher.workers.dev/set-up#agent).
 
 ## How it works
 

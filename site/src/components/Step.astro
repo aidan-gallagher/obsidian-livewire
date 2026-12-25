@@ -2,15 +2,17 @@
 /** One step of the setup, with an optional picture beside it. */
 interface Props {
 	title: string;
+	/** Whether it can be ticked off. */
+	tick?: boolean;
 }
-const { title } = Astro.props;
+const { title, tick = false } = Astro.props;
 ---
 
 <li>
 	<div>
 		<h3>{title}</h3>
 		<slot />
-		<label class="done"><input type="checkbox" autocomplete="off" />Done</label>
+		{tick && <label class="done"><input type="checkbox" autocomplete="off" />Done</label>}
 	</div>
 	<slot name="picture" />
 </li>
