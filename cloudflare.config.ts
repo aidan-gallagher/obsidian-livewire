@@ -4,7 +4,7 @@ import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 export default defineConfig(({ mode }) => ({
 	worker: {
 		// A separate copy to test on, so tests never touch real notes.
-		name: mode === "e2e" ? "obsidian-sync-e2e" : "obsidian-sync",
+		name: mode === "e2e" ? "obsidian-livewire-e2e" : "obsidian-livewire",
 		compatibilityDate: "2026-11-10",
 		entrypoint,
 		env: {

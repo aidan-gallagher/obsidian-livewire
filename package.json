@@ -1,12 +1,12 @@
 {
-	"name": "obsidian-sync",
+	"name": "obsidian-livewire",
 	"private": true,
 	"type": "module",
 	"scripts": {
 		"dev": "cf dev",
 		"build": "npm run build:plugin && npm run build:cli",
 		"build:plugin": "esbuild plugin/main.ts --bundle --format=cjs --target=es2022 --external:obsidian --external:@codemirror/* --outfile=dist/plugin/main.js && cp plugin/manifest.json dist/plugin/",
-		"build:cli": "esbuild cli/main.ts --bundle --format=esm --platform=node --target=node22 --outfile=dist/notes-sync.mjs",
+		"build:cli": "esbuild cli/main.ts --bundle --format=esm --platform=node --target=node22 --outfile=dist/livewire.mjs",
 		"deploy": "cf deploy",
 		"setup-code": "node scripts/setup-code.ts",
 		"test": "vitest run",

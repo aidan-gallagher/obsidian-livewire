@@ -32,7 +32,7 @@ export function trackViews(workspace: Workspace, hooks: ViewHooks): () => void {
 	const prototype = MarkdownView.prototype as unknown as MarkdownView & ViewInternals;
 	const { setViewData, onUnloadFile, onInternalDataChange, writeData } = prototype;
 	if (!onInternalDataChange || !writeData) {
-		new Notice("Live Vault Sync: this version of Obsidian is not supported yet, so notes sync when saved instead of as you type.");
+		new Notice("Livewire: this version of Obsidian is not supported yet, so notes sync when saved instead of as you type.");
 		return () => {};
 	}
 

@@ -63,7 +63,7 @@ export type CallReply = { result: unknown } | { error: string };
 /** Changes when old plugins can no longer talk to the server. */
 export const API = "/v1/vaults";
 /** Offered along with the token when opening a WebSocket, because browsers cannot send an Authorization header with one. */
-export const SOCKET_PROTOCOL = "live-vault-sync";
+export const SOCKET_PROTOCOL = "livewire";
 /** The code a WebSocket is closed with when its device is removed. */
 export const REMOVED = 4001;
 

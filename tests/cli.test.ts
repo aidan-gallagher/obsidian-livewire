@@ -13,27 +13,27 @@ const run = promisify(execFile);
 let folder: string;
 
 beforeAll(async () => {
-	folder = await mkdtemp(join(tmpdir(), "notes-sync-"));
+	folder = await mkdtemp(join(tmpdir(), "livewire-"));
 	buildSync({
 		entryPoints: ["cli/main.ts"],
 		bundle: true,
 		format: "esm",
 		platform: "node",
 		target: "node22",
-		outfile: join(folder, "notes-sync.mjs"),
+		outfile: join(folder, "livewire.mjs"),
 	});
 });
 
 afterAll(() => rm(folder, { recursive: true }));
 
-const notesSync = (...args: string[]) => run("node", [join(folder, "notes-sync.mjs"), ...args]);
+const livewire = (...args: string[]) => run("node", [join(folder, "livewire.mjs"), ...args]);
 
 it("pairs folders, then syncs them both ways", async () => {
 	const vault = await newVault();
-	const sync = (name: string) => notesSync("sync", join(folder, name));
+	const sync = (name: string) => livewire("sync", join(folder, name));
 	for (const name of ["a", "b"]) {
 		const link = invitationLink({ ...vault, code: await invite(vault) });
-		await notesSync("pair", join(folder, name), link, "--name", `Folder ${name}`);
+		await livewire("pair", join(folder, name), link, "--name", `Folder ${name}`);
 	}
 	const { reply } = await call(vault, { type: "devices", request: undefined });
 	expect((reply as { result: { name: string }[] }).result.map((device) => device.name)).toEqual(["First device", "Folder a", "Folder b"]);
@@ -54,7 +54,7 @@ it("pairs folders, then syncs them both ways", async () => {
 });
 
 it("explains what is wrong", async () => {
-	await expect(notesSync("sync", join(folder, "nothing"))).rejects.toThrow(/is not connected yet/);
-	await expect(notesSync("pair", join(folder, "nothing"), "https://example.com")).rejects.toThrow(/not a pairing link/);
-	await expect(notesSync()).rejects.toThrow(/Usage/);
+	await expect(livewire("sync", join(folder, "nothing"))).rejects.toThrow(/is not connected yet/);
+	await expect(livewire("pair", join(folder, "nothing"), "https://example.com")).rejects.toThrow(/not a pairing link/);
+	await expect(livewire()).rejects.toThrow(/Usage/);
 });

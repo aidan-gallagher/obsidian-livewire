@@ -14,10 +14,10 @@ import type { Post } from "../client/pairing.ts";
 import type { Connection } from "../src/protocol.ts";
 
 const USAGE = `Usage:
-  notes-sync pair <folder> <link> [--name <device name>]   Connect a folder, using a pairing link from another device
-  notes-sync sync <folder>                                 Send and fetch changes, then exit`;
+  livewire pair <folder> <link> [--name <device name>]   Connect a folder, using a pairing link from another device
+  livewire sync <folder>                                 Send and fetch changes, then exit`;
 /** Holds the folder's token and sync state. Never synced, because its name starts with a dot. */
-const STATE_FOLDER = ".notes-sync";
+const STATE_FOLDER = ".livewire";
 const CONNECTION_FILE = "connection.json";
 
 async function readOrNull(file: string): Promise<string | null> {
@@ -113,12 +113,12 @@ async function pair(root: string, link: string, name: string): Promise<void> {
 	await writeFile(join(root, STATE_FOLDER, ".gitignore"), "*\n");
 	await rm(join(root, STATE_FOLDER, "notes"), { recursive: true, force: true });
 	await writeFile(join(root, STATE_FOLDER, CONNECTION_FILE), JSON.stringify(connection), { mode: 0o600 });
-	console.log(`Connected ${root}. Run "notes-sync sync" to fetch the notes.`);
+	console.log(`Connected ${root}. Run "livewire sync" to fetch the notes.`);
 }
 
 async function sync(root: string): Promise<void> {
 	const saved = await readOrNull(join(root, STATE_FOLDER, CONNECTION_FILE));
-	if (saved === null) throw new Error(`${root} is not connected yet. Run "notes-sync pair" first`);
+	if (saved === null) throw new Error(`${root} is not connected yet. Run "livewire pair" first`);
 	let failed = 0;
 	const engine = new Engine({
 		files: folderFiles(root),

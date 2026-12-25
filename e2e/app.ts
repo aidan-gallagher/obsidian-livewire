@@ -8,7 +8,7 @@ import type { Browser, Locator, Page } from "playwright-core";
 
 import type { Connection } from "../src/protocol.ts";
 
-const PLUGIN = "live-vault-sync";
+const PLUGIN = "livewire";
 
 /** One real Obsidian app, with its own vault folder and its own app data. */
 export class ObsidianApp {

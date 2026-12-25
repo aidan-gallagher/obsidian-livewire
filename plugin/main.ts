@@ -24,7 +24,7 @@ interface Session {
 	store: DatabaseStore;
 }
 
-const SETTINGS_KEY = "live-vault-sync";
+const SETTINGS_KEY = "livewire";
 
 /** Obsidian's own requests are not limited to servers that allow web pages to call them. */
 const post: Post = async (url, body) => {
@@ -33,7 +33,7 @@ const post: Post = async (url, body) => {
 	return { status: response.status, json: isJson ? response.json : {} };
 };
 
-export default class LiveVaultSync extends Plugin {
+export default class Livewire extends Plugin {
 	settings: Settings = { device: Platform.isTablet ? "Tablet" : Platform.isMobile ? "Phone" : "Laptop" };
 	status = "Not connected";
 	private readonly settingsTab = new SettingsTab(this);
@@ -46,7 +46,7 @@ export default class LiveVaultSync extends Plugin {
 		this.statusBar = this.addStatusBarItem();
 		this.setStatus(this.status);
 		this.addSettingTab(this.settingsTab);
-		this.registerObsidianProtocolHandler("live-vault-sync", ({ server, id, code }) => {
+		this.registerObsidianProtocolHandler("livewire", ({ server, id, code }) => {
 			const invitation = checkInvitation({ server, vault: id, code });
 			if (!invitation) new Notice("This pairing link is not complete. Scan the QR code again.");
 			// Any web page can open such a link, and joining a stranger's vault would send them every note.
@@ -120,7 +120,7 @@ export default class LiveVaultSync extends Plugin {
 		const onError = (path: string, error: unknown) => {
 			// Edits made offline are stored, and sent after reconnecting.
 			if (this.status === "Offline") return;
-			console.error(`Live Vault Sync: ${path}`, error);
+			console.error(`Livewire: ${path}`, error);
 			this.setStatus("Error");
 		};
 		const live = new LiveRemote(connection, {
@@ -137,7 +137,7 @@ export default class LiveVaultSync extends Plugin {
 			onCursor: (note, update) => editors.receiveCursor(note, update),
 		});
 		const { appId } = this.app as unknown as { appId: string };
-		const store = new DatabaseStore(`live-vault-sync/${appId}/${connection.server}/${connection.vault}`);
+		const store = new DatabaseStore(`livewire/${appId}/${connection.server}/${connection.vault}`);
 		const engine = new Engine({ files: vaultFiles(this.app), store, remote: live, onError });
 		const editors = new Editors({
 			workspace: this.app.workspace,
@@ -174,7 +174,7 @@ export default class LiveVaultSync extends Plugin {
 		} catch (error) {
 			// Losing the connection halfway is not an error: everything is synced again after reconnecting.
 			if (this.session === session && this.status !== "Offline") {
-				console.error("Live Vault Sync", error);
+				console.error("Livewire", error);
 				this.setStatus("Error");
 			}
 			return;

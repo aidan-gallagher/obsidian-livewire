@@ -4,13 +4,13 @@ import qrcode from "qrcode-generator";
 import { invitationLink, readInvitation } from "../client/pairing.ts";
 import type { Invitation } from "../client/pairing.ts";
 import type { Device } from "../src/protocol.ts";
-import type LiveVaultSync from "./main.ts";
+import type Livewire from "./main.ts";
 
 export class SettingsTab extends PluginSettingTab {
-	private readonly plugin: LiveVaultSync;
+	private readonly plugin: Livewire;
 	private shown = "";
 
-	constructor(plugin: LiveVaultSync) {
+	constructor(plugin: Livewire) {
 		super(plugin.app, plugin);
 		this.plugin = plugin;
 	}
@@ -120,7 +120,7 @@ export class SettingsTab extends PluginSettingTab {
 	}
 }
 
-export function confirmPairing(plugin: LiveVaultSync, invitation: Invitation): void {
+export function confirmPairing(plugin: Livewire, invitation: Invitation): void {
 	const { app, settings } = plugin;
 	const modal = new Modal(app);
 	const count = app.vault.getMarkdownFiles().length;
@@ -147,7 +147,7 @@ export function confirmPairing(plugin: LiveVaultSync, invitation: Invitation): v
 }
 
 class InvitationModal extends Modal {
-	constructor(plugin: LiveVaultSync, link: string) {
+	constructor(plugin: Livewire, link: string) {
 		super(plugin.app);
 		this.setTitle("Add a device");
 		const { contentEl } = this;

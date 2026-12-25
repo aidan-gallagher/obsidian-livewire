@@ -7,7 +7,7 @@ set -euo pipefail
 #                                   settings                                   #
 # ---------------------------------------------------------------------------- #
 vault=$(realpath -m "${1:?Usage: scripts/new-vault.sh <folder>}")
-plugin="$vault/.obsidian/plugins/live-vault-sync"
+plugin="$vault/.obsidian/plugins/livewire"
 if [[ -e $vault ]]; then
 	echo "$vault already exists" >&2
 	exit 1
@@ -20,7 +20,7 @@ cd "$(dirname "$0")/.."
 npm run --silent build:plugin
 mkdir -p "$plugin"
 cp dist/plugin/* "$plugin/"
-echo '["live-vault-sync"]' > "$vault/.obsidian/community-plugins.json"
+echo '["livewire"]' > "$vault/.obsidian/community-plugins.json"
 
 # ---------------------------------------------------------------------------- #
 #                                     zip                                      #

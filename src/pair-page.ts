@@ -13,7 +13,7 @@ const PAGE = `<!doctype html>
 <h1>Connect to your vault</h1>
 <ol>
 	<li>In Obsidian, open the vault you want to sync. It can be a new, empty one.</li>
-	<li>Check that the <b>Live Vault Sync</b> plugin is installed and turned on.</li>
+	<li>Check that the <b>Livewire</b> plugin is installed and turned on.</li>
 	<li>Tap the button. Obsidian asks before anything is synced.</li>
 </ol>
 <a class="button" id="open">Open in Obsidian</a>
@@ -24,7 +24,7 @@ const PAGE = `<!doctype html>
 	if (given.get("vault") && given.get("code")) {
 		// Not called "vault", because Obsidian would look for a vault with that name on the phone.
 		const query = new URLSearchParams({ server: location.origin, id: given.get("vault"), code: given.get("code") });
-		link.href = "obsidian://live-vault-sync?" + query;
+		link.href = "obsidian://livewire?" + query;
 	} else {
 		link.replaceWith("This link is not complete. Scan the QR code again.");
 	}

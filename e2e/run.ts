@@ -401,8 +401,8 @@ await check("the command-line tool syncs both ways with Obsidian", async () => {
 	const folder = join(root, "muse");
 	const { connection } = await laptop.settings();
 	const link = invitationLink({ ...connection!, code: await laptop.invite() });
-	await run("node", ["dist/notes-sync.mjs", "pair", folder, link, "--name", "Muse"]);
-	const sync = () => run("node", ["dist/notes-sync.mjs", "sync", folder]);
+	await run("node", ["dist/livewire.mjs", "pair", folder, link, "--name", "Muse"]);
+	const sync = () => run("node", ["dist/livewire.mjs", "sync", folder]);
 	await sync();
 	await openLive("live.md", laptop, phone);
 	const before = await readFile(join(folder, "live.md"), "utf8");

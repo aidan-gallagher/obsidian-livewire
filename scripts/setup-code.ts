@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 
 import { Auth } from "../src/auth.ts";
 
-const file = process.argv[2] ?? join(homedir(), ".config", "obsidian-sync", "secrets.json");
+const file = process.argv[2] ?? join(homedir(), ".config", "obsidian-livewire", "secrets.json");
 let secrets = await readFile(file, "utf8").catch(() => null);
 if (secrets === null) {
 	secrets = JSON.stringify({ SERVER_KEY: randomBytes(32).toString("base64url") });
