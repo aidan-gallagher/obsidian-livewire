@@ -82,13 +82,15 @@ export class ObsidianApp {
 			const { app } = window as any;
 			const short = (text?: string | null) => text?.slice(0, 40).concat(" … ", text.slice(-60));
 			const path = app.workspace.getActiveFile()?.path;
-			const { engine } = app.plugins.plugins[id].session;
+			const { session, status, settings } = app.plugins.plugins[id];
+			if (!session) return { status, settings, notices: [...document.querySelectorAll(".notice")].map((notice) => notice.textContent) };
+			const { engine } = session;
 			const noteId = engine.places.idAt(path);
 			const note = engine.open.get(noteId);
 			const record = await engine.options.store.get(noteId);
 			return {
 				path,
-				status: app.plugins.plugins[id].status,
+				status,
 				editor: short(app.workspace.activeEditor?.editor?.getValue()),
 				open: note && { text: short(note.text), version: note.version, disk: short(note.disk), pending: note.pending?.length, editors: note.editors },
 				record: record && { version: record.version, disk: short(record.disk), pending: record.pending?.length, moved: record.moved },
