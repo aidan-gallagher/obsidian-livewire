@@ -16,15 +16,9 @@ export class Auth {
 		this.key = crypto.subtle.importKey("raw", new TextEncoder().encode(secret), algorithm, false, ["sign", "verify"]);
 	}
 
-	/** Lets its holder create vaults, but not open existing ones. */
-	setupCode(): Promise<string> {
-		return this.sign("setup");
-	}
-
-	/** The key itself is accepted too, so setting up a server needs no tool that works out the code. */
-	async isSetupCode(code: unknown): Promise<boolean> {
-		if (await this.verify("setup", code)) return true;
-		return typeof code === "string" && code.length >= MIN_KEY_LENGTH && this.verify("setup", await new Auth(code).setupCode());
+	/** Whether this is the server's own key, which it takes to start a vault. */
+	async isKey(given: unknown): Promise<boolean> {
+		return typeof given === "string" && given.length >= MIN_KEY_LENGTH && this.verify("key", await new Auth(given).sign("key"));
 	}
 
 	async deviceToken(vault: string, device: string): Promise<string> {

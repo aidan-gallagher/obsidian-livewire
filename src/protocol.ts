@@ -44,7 +44,9 @@ export interface Device {
 	name: string;
 	/** Milliseconds since 1970. */
 	added: number;
+	/** The same as `added` until the device first syncs. */
 	seen: number;
+	online: boolean;
 }
 
 /** Each kind of request a device can make, with what it sends and what it gets back. */
@@ -55,6 +57,8 @@ export interface Calls {
 	invite: { request: undefined; result: string };
 	devices: { request: undefined; result: Device[] };
 	removeDevice: { request: string; result: null };
+	/** Renames the device that asks. */
+	renameDevice: { request: string; result: null };
 }
 
 export type Call = { [Type in keyof Calls]: { type: Type; request: Calls[Type]["request"] } }[keyof Calls];

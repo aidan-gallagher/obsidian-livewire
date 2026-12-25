@@ -8,6 +8,8 @@ import type { Call, CallReply, ClientMessage, Device, NoteSummary, ServerMessage
 
 const COMPACT_EVERY = 100;
 const SEEN_EVERY_MS = 60_000;
+/** Devices ping every 20 seconds. One that lost its network without saying so goes quiet, but its socket can stay open for minutes. */
+const ONLINE_MS = 45_000;
 
 type NoteRow = { id: string; path: string; version: number; deleted: number };
 
@@ -47,13 +49,13 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 
 	/** Returns undefined if the device was removed. */
 	async call(device: string, call: Call): Promise<CallReply | undefined> {
-		return this.see(device) ? await this.answer(call) : undefined;
+		return this.see(device) ? await this.answer(call, device) : undefined;
 	}
 
 	/** Opens a live connection for the device in the `Device` header. */
 	override fetch(request: Request): Response {
 		const device = request.headers.get("Device") ?? "";
-		if (!this.see(device)) return new Response("This device was removed", { status: 401 });
+		if (!this.see(device, 0)) return new Response("This device was removed", { status: 401 });
 		const pair = new WebSocketPair();
 		this.ctx.acceptWebSocket(pair[1], [device]);
 		return new Response(null, { status: 101, webSocket: pair[0], headers: { "Sec-WebSocket-Protocol": SOCKET_PROTOCOL } });
@@ -65,11 +67,15 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 			this.broadcast({ type: "cursor", note: message.note, update: message.update }, socket);
 			return;
 		}
-		const reply: ServerMessage = { type: "reply", id: message.id, reply: await this.answer(message.call, socket) };
+		const reply: ServerMessage = { type: "reply", id: message.id, reply: await this.answer(message.call, this.ctx.getTags(socket)[0]!, socket) };
 		if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(reply));
 	}
 
-	private async answer(call: Call, sender?: WebSocket): Promise<CallReply> {
+	override webSocketClose(socket: WebSocket): void {
+		this.see(this.ctx.getTags(socket)[0]!, 0);
+	}
+
+	private async answer(call: Call, device: string, sender?: WebSocket): Promise<CallReply> {
 		try {
 			switch (call.type) {
 				case "list":
@@ -83,6 +89,9 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 				case "removeDevice":
 					this.removeDevice(call.request);
 					return { result: null };
+				case "renameDevice":
+					this.ctx.storage.sql.exec("UPDATE devices SET name = ? WHERE id = ?", deviceName(call.request), device);
+					return { result: null };
 				default:
 					return { error: "The server does not know this request" };
 			}
@@ -92,17 +101,23 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 	}
 
 	/** Notes that a device is in use. Returns false if it was removed. */
-	private see(device: string): boolean {
+	private see(device: string, everyMs = SEEN_EVERY_MS): boolean {
 		const { sql } = this.ctx.storage;
-		const [found] = sql.exec<{ seen: number }>("SELECT seen FROM devices WHERE id = ?", device);
-		const now = Date.now();
-		if (found && now - found.seen > SEEN_EVERY_MS) sql.exec("UPDATE devices SET seen = ? WHERE id = ?", now, device);
-		return found !== undefined;
+		const [found] = sql.exec<{ added: number; seen: number }>("SELECT added, seen FROM devices WHERE id = ?", device);
+		if (!found) return false;
+		const now = Math.max(Date.now(), found.added + 1);
+		if (found.seen === found.added || now - found.seen >= everyMs) sql.exec("UPDATE devices SET seen = ? WHERE id = ?", now, device);
+		return true;
 	}
 
 	private devices(): Device[] {
 		type Row = { id: string; name: string; added: number; seen: number };
-		return [...this.ctx.storage.sql.exec<Row>("SELECT id, name, added, seen FROM devices ORDER BY added")];
+		return [...this.ctx.storage.sql.exec<Row>("SELECT id, name, added, seen FROM devices ORDER BY added")].map((row) => {
+			const sockets = this.ctx.getWebSockets(row.id).filter((socket) => socket.readyState === WebSocket.OPEN);
+			const pings = sockets.map((socket) => this.ctx.getWebSocketAutoResponseTimestamp(socket)?.getTime() ?? 0);
+			const seen = Math.max(row.seen, ...pings);
+			return { ...row, seen, online: sockets.length > 0 && Date.now() - seen < ONLINE_MS };
+		});
 	}
 
 	private removeDevice(id: string): void {
@@ -201,4 +216,8 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 			if (socket !== sender && socket.readyState === WebSocket.OPEN) socket.send(data);
 		}
 	}
+}
+
+export function deviceName(name: unknown): string {
+	return (typeof name === "string" && name.trim().slice(0, 60)) || "Unnamed device";
 }

@@ -49,18 +49,17 @@ const REPO = "aidan-gallagher/obsidian-livewire";
 				<Shot slot="picture" name="brat" width={420} alt="BRAT's window for adding a plugin, with Livewire's GitHub name filled in." />
 			</Step>
 			<Step title="Connect your first device">
-				<p>Open <b>Settings → Livewire</b>. Enter your server's address as the <b>Server</b> and your key as the <b>Setup code</b>, then press <b>Start</b>. You're connected when it says <b>Synced</b>.</p>
-				<Shot slot="picture" name="settings" width={560} alt="Livewire's settings, with the server's address and the setup code filled in, next to a Start button." />
+				<p>Open <b>Settings → Livewire</b> and press <b>No, this is my first</b>. Enter your server's address and key, then press <b>Start</b>. You're connected when it says <b>Your notes are up to date</b>.</p>
+				<Shot slot="picture" name="settings" width={560} alt="Livewire's settings, with the server's address and key filled in, above a Start button." />
 			</Step>
-			<Step title="Add your phone">
+			<Step title="Add your other devices">
 				<ol>
-					<li>In Obsidian on the phone, make a new, empty vault. Install <b>BRAT</b> and turn it on, as in step 3.</li>
-					<li>On your first device, go to <b>Settings → Livewire</b> and press <b>Show QR code</b>.</li>
-					<li>Scan it with the phone's camera and open the link.</li>
-					<li>On that page, tap <b>add Livewire</b>, then <b>Add plugin</b>.</li>
-					<li>Go back to the page and tap <b>Open in Obsidian</b>, then <b>Sync this vault</b>.</li>
+					<li>In Obsidian on the new device, make a new, empty vault. Install <b>BRAT</b> and turn it on, as in step 3.</li>
+					<li>On your first device, go to <b>Settings → Livewire</b>. For a phone or tablet, press <b>Show QR code</b> and scan it. For a computer, press <b>Copy link</b> and open the link there.</li>
+					<li>On the page that opens, press <b>add Livewire</b>, then <b>Add plugin</b>.</li>
+					<li>Go back to the page and press <b>Open in Obsidian</b>, then <b>Sync this vault</b>.</li>
 				</ol>
-				<p>Your notes arrive in a few seconds. Do the same for every other device.</p>
+				<p>Your notes arrive in a few seconds, and your first device says the new one is connected.</p>
 				<div slot="picture" class="shots">
 					<Shot name="qr" width={340} alt="The first device shows a QR code to scan with the phone's camera." />
 					<Shot name="confirm" width={270} alt="Obsidian on the phone asks whether to sync this vault." />
@@ -76,9 +75,9 @@ const REPO = "aidan-gallagher/obsidian-livewire";
 cd obsidian-livewire
 npm install
 npx cf auth login
-npm run --silent setup-code
+npm run --silent key
 npm run deploy -- --secrets-file ~/.config/obsidian-livewire/secrets.json`}</code></pre>
-			<p>The fifth command makes your key and prints a setup code. The last one prints your server's address. Use both in step 4.</p>
+			<p>The fifth command makes your key and prints it. The last one prints your server's address. Use both in step 4.</p>
 		</details>
 	</section>
 
@@ -89,9 +88,9 @@ npm run deploy -- --secrets-file ~/.config/obsidian-livewire/secrets.json`}</cod
 				<dt>“Unrecognized URI action: livewire”</dt>
 				<dd>Livewire isn't installed or turned on in the vault that's open. Plugins are separate for each vault. Check <b>Settings → Community plugins</b>.</dd>
 				<dt>“This pairing link was already used or has expired”</dt>
-				<dd>A QR code works once, for ten minutes. Press <b>Show QR code</b> again for a new one.</dd>
-				<dt>A device says “Not connected”</dt>
-				<dd>Scan a new QR code to reconnect it. If Obsidian crashes soon after you connect, it can forget the connection. The notes on the device aren't affected.</dd>
+				<dd>A QR code or link works once, for ten minutes. Press <b>Show QR code</b> or <b>Copy link</b> again for a new one.</dd>
+				<dt>A device stopped syncing</dt>
+				<dd>Open <b>Settings → Livewire</b> on it, which says what is wrong. If it asks whether you already use Livewire, connect it again with a new QR code or link. Its notes aren't affected.</dd>
 			</dl>
 			<p>For anything else, <a href={`https://github.com/${REPO}/issues`}>open an issue on GitHub</a>.</p>
 		</section>

@@ -1,6 +1,6 @@
 import { describe, expect, inject, it } from "vitest";
 
-import { createVault, invitationLink, joinVault, readInvitation } from "../client/pairing.ts";
+import { createVault, invitationLink, joinVault, leaveVault, readInvitation } from "../client/pairing.ts";
 import { Auth } from "../src/auth.ts";
 import { API } from "../src/protocol.ts";
 import type { Connection, Device as DeviceSummary } from "../src/protocol.ts";
@@ -13,16 +13,47 @@ const devices = async (connection: Connection) =>
 	((await call(connection, { type: "devices", request: undefined })).reply as { result: DeviceSummary[] }).result;
 
 describe("starting a vault", () => {
-	it("needs the setup code", async () => {
+	it("needs the server's key", async () => {
 		const server = inject("server");
-		await expect(createVault(post, server, "wrong", "Laptop")).rejects.toThrow("setup code is wrong");
-		const forged = await new Auth("x".repeat(40)).setupCode();
-		await expect(createVault(post, server, forged, "Laptop")).rejects.toThrow("setup code is wrong");
-		await expect(createVault(post, server, "x".repeat(40), "Laptop")).rejects.toThrow("setup code is wrong");
+		for (const wrong of ["wrong", "x".repeat(40), `${SERVER_KEY}x`]) {
+			await expect(createVault(post, server, wrong, "Laptop")).rejects.toThrow("not this server's key");
+		}
+		expect(await createVault(post, server, SERVER_KEY, "Laptop")).toHaveProperty("token");
+	});
+});
+
+describe("the list of devices", () => {
+	it("shows which are online, and which have never synced", async () => {
+		const laptop = await newVault();
+		const phone = await joinVault(post, { ...laptop, code: await invite(laptop) }, "Phone");
+		const listed = async () => (await devices(laptop)).find((device) => device.name === "Phone")!;
+		let { added, seen, online } = await listed();
+		expect({ online, synced: seen > added }).toEqual({ online: false, synced: false });
+
+		const connected = new Device(phone);
+		await connected.online();
+		({ added, seen, online } = await listed());
+		expect({ online, synced: seen > added }).toEqual({ online: true, synced: true });
+
+		connected.offline();
+		await until(async () => !(await listed()).online);
 	});
 
-	it("accepts the server's key as well", async () => {
-		expect(await createVault(post, inject("server"), SERVER_KEY, "Laptop")).toHaveProperty("token");
+	it("follows a new name", async () => {
+		const laptop = await newVault();
+		await call(laptop, { type: "renameDevice", request: "  Work laptop " });
+		await call(laptop, { type: "renameDevice", request: 7 as unknown as string });
+		expect((await devices(laptop)).map((device) => device.name)).toEqual(["Unnamed device"]);
+		await call(laptop, { type: "renameDevice", request: "  Work laptop " });
+		expect((await devices(laptop)).map((device) => device.name)).toEqual(["Work laptop"]);
+	});
+
+	it("drops a device that leaves", async () => {
+		const laptop = await newVault();
+		const phone = await joinVault(post, { ...laptop, code: await invite(laptop) }, "Phone");
+		await leaveVault(post, phone);
+		expect((await devices(laptop)).map((device) => device.name)).toEqual(["First device"]);
+		expect((await call(phone, list)).status).toBe(401);
 	});
 });
 
@@ -50,7 +81,7 @@ describe("pairing", () => {
 		const [id, expires, signature] = code.split(".");
 		const auth = new Auth(SERVER_KEY);
 		const longer = `${id}.${Number(expires) + 1000}.${signature}`;
-		for (const [vault, wrong] of [[one.vault, "a.b.c"], [one.vault, ""], [one.vault, longer], [two.vault, code], [one.vault, await auth.setupCode()]]) {
+		for (const [vault, wrong] of [[one.vault, "a.b.c"], [one.vault, ""], [one.vault, longer], [two.vault, code], [one.vault, SERVER_KEY]]) {
 			await expect(joinVault(post, { server: one.server, vault: vault!, code: wrong! }, "Thief")).rejects.toThrow("already used or has expired");
 		}
 		expect((await devices(one)).length).toBe(1);
@@ -92,7 +123,7 @@ describe("access", () => {
 		const send = async (path: string, body: string) =>
 			(await fetch(`${vault.server}${API}${path}`, { method: "POST", headers: { Authorization: `Bearer ${vault.token}` }, body })).json();
 		for (const body of ["", "not json", "null", "[]", "3"]) {
-			expect(await send("", body)).toEqual({ error: "The setup code is wrong" });
+			expect(await send("", body)).toEqual({ error: "That is not this server's key" });
 			expect(await send(`/${vault.vault}/join`, body)).toEqual({ error: expect.stringContaining("already used or has expired") });
 			expect(await send(`/${vault.vault}/call`, body)).toEqual({ error: "The server does not know this request" });
 		}

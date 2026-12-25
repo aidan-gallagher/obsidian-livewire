@@ -2,6 +2,7 @@ import { Auth, MIN_KEY_LENGTH } from "./auth.ts";
 import { homePage, pairPage } from "./pages.ts";
 import { API, REMOVED, SOCKET_PROTOCOL } from "./protocol.ts";
 import type { Call } from "./protocol.ts";
+import { deviceName } from "./vault.ts";
 
 export { Vault } from "./vault.ts";
 
@@ -19,7 +20,7 @@ export default {
 		const auth = new Auth(key);
 		if (pathname === API && request.method === "POST") {
 			const { code, device } = await readJson(request);
-			if (!(await auth.isSetupCode(code))) return refuse("The setup code is wrong");
+			if (!(await auth.isKey(code))) return refuse("That is not this server's key");
 			const vault = crypto.randomUUID();
 			const id = await ctx.exports.Vault.getByName(vault).addDevice(deviceName(device));
 			return Response.json({ vault, token: await auth.deviceToken(vault, id) });
@@ -71,8 +72,4 @@ function refuseSocket(): Response {
 	pair[1].accept();
 	pair[1].close(REMOVED, "This device is not connected to the vault");
 	return new Response(null, { status: 101, webSocket: pair[0], headers: { "Sec-WebSocket-Protocol": SOCKET_PROTOCOL } });
-}
-
-function deviceName(name: unknown): string {
-	return (typeof name === "string" && name.trim().slice(0, 60)) || "Unnamed device";
 }

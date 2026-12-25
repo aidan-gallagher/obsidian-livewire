@@ -47,12 +47,12 @@ const NEW_SERVER = page(
 
 const READY = page(
 	"Your Livewire server is ready",
-	`<p>To connect your first device, open <b>Settings → Livewire</b> in Obsidian and fill in:</p>
+	`<p>To connect your first device, open <b>Settings → Livewire</b> in Obsidian, press <b>No, this is my first</b> and fill in:</p>
 <ul>
-	<li><b>Server:</b> <code id="server"></code> <button>Copy</button></li>
-	<li><b>Setup code:</b> the key you saved</li>
+	<li><b>Server address:</b> <code id="server"></code> <button>Copy</button></li>
+	<li><b>Key:</b> the one you saved</li>
 </ul>
-<p>Press <b>Start</b>. To add another device after that, press <b>Show QR code</b> on the first one and scan it.</p>
+<p>Press <b>Start</b>. To add another device after that, press <b>Show QR code</b> or <b>Copy link</b> on the first one.</p>
 <script>
 	document.getElementById("server").textContent = location.origin;${COPY}
 </script>`,
@@ -64,7 +64,7 @@ const PAIR = page(
 	`<ol>
 	<li>In Obsidian, open the vault you want to sync. It can be a new, empty one.</li>
 	<li>If you don't have the <b>Livewire</b> plugin, install <b>BRAT</b> from Community plugins, then <a href="obsidian://brat?plugin=aidan-gallagher/obsidian-livewire">add Livewire</a>.</li>
-	<li>Tap the button. Obsidian asks before anything is synced.</li>
+	<li>Press the button. Obsidian asks before anything is synced.</li>
 </ol>
 <a class="button" id="open">Open in Obsidian</a>
 <small>This link works once, for ten minutes. Anyone who opens it first gets your notes, so don't share it.</small>
@@ -76,7 +76,7 @@ const PAIR = page(
 		const query = new URLSearchParams({ server: location.origin, id: given.get("vault"), code: given.get("code") });
 		link.href = "obsidian://livewire?" + query;
 	} else {
-		link.replaceWith("This link is not complete. Scan the QR code again.");
+		link.replaceWith("This link is not complete. Scan the QR code again, or copy the whole link.");
 	}
 </script>`,
 );

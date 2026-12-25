@@ -14,6 +14,7 @@ export interface LiveHandlers {
 const TIMEOUT_MS = 10_000;
 const PING_MS = 20_000;
 const MAX_RETRY_MS = 30_000;
+const WAKE_MS = 3000;
 
 /** A connection that stays open, and reopens itself, so edits arrive as they are made. */
 export class LiveRemote implements Remote {
@@ -72,9 +73,19 @@ export class LiveRemote implements Remote {
 		this.handlers.onDisconnected();
 	}
 
-	/** Call when the device wakes up or finds a network, so it reconnects at once instead of at the next try. */
+	/** Call when the device wakes up or changes network, so a connection that died is replaced now rather than at the next ping. */
 	wake(): void {
-		if (this.retryTimer !== undefined || (this.socket && this.isSilent())) this.connect();
+		const { socket } = this;
+		if (this.retryTimer !== undefined) return this.connect();
+		if (!socket) return;
+		const asked = Date.now();
+		const isOpen = socket.readyState === WebSocket.OPEN;
+		if (this.isSilent() || (!isOpen && asked - this.heardAt > WAKE_MS)) return this.connect();
+		if (!isOpen) return;
+		socket.send("ping");
+		setTimeout(() => {
+			if (this.socket === socket && this.heardAt < asked) this.connect();
+		}, WAKE_MS);
 	}
 
 	list(): Promise<NoteSummary[]> {

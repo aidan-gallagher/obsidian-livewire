@@ -10,7 +10,10 @@ class FakeSocket extends EventTarget {
 		super();
 		sockets.push(this);
 	}
-	send(): void {}
+	readonly sent: string[] = [];
+	send(data: string): void {
+		this.sent.push(data);
+	}
 	close(): void {}
 }
 
@@ -38,6 +41,22 @@ it("reconnects at once when the device wakes up, unless it is still connected", 
 	vi.setSystemTime(Date.now() + 60_000);
 	live.wake();
 	expect(sockets.length).toBe(3);
+});
+
+it("checks the connection when the network changes, and replaces it if nothing answers", () => {
+	const [first] = sockets;
+	first!.readyState = FakeSocket.OPEN;
+	first!.dispatchEvent(new Event("open"));
+	vi.advanceTimersByTime(10);
+	live.wake();
+	expect(first!.sent).toEqual(["ping"]);
+	first!.dispatchEvent(new MessageEvent("message", { data: "pong" }));
+	vi.advanceTimersByTime(5000);
+	expect(sockets.length).toBe(1);
+
+	live.wake();
+	vi.advanceTimersByTime(5000);
+	expect(sockets.length).toBe(2);
 });
 
 it("gives up on a connection that never opens, and tries again", () => {

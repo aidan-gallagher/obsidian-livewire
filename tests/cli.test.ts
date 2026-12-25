@@ -53,6 +53,15 @@ it("pairs folders, then syncs them both ways", async () => {
 	}
 });
 
+it("is listed once when a folder is paired again", async () => {
+	const vault = await newVault();
+	for (const name of ["Old name", "New name"]) {
+		await livewire("pair", join(folder, "again"), invitationLink({ ...vault, code: await invite(vault) }), "--name", name);
+	}
+	const { reply } = await call(vault, { type: "devices", request: undefined });
+	expect((reply as { result: { name: string }[] }).result.map((device) => device.name)).toEqual(["First device", "New name"]);
+});
+
 it("explains what is wrong", async () => {
 	await expect(livewire("sync", join(folder, "nothing"))).rejects.toThrow(/is not connected yet/);
 	await expect(livewire("pair", join(folder, "nothing"), "https://example.com")).rejects.toThrow(/not a pairing link/);

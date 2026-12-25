@@ -3,12 +3,12 @@ import type { TAbstractFile } from "obsidian";
 
 import { Engine } from "../client/engine.ts";
 import { LiveRemote } from "../client/live.ts";
-import { checkInvitation, createVault, joinVault } from "../client/pairing.ts";
+import { checkInvitation, createVault, joinVault, leaveVault } from "../client/pairing.ts";
 import type { Invitation, Post } from "../client/pairing.ts";
 import type { Connection } from "../src/protocol.ts";
 import { Editors, editorSlot, isBound, unbind } from "./editors.ts";
 import { confirmPairing, SettingsTab } from "./settings.ts";
-import { DatabaseStore, vaultFiles } from "./storage.ts";
+import { DatabaseStore, loadSettings, saveSettings, vaultFiles } from "./storage.ts";
 import { trackViews } from "./views.ts";
 
 interface Settings {
@@ -17,6 +17,8 @@ interface Settings {
 	connection?: Connection;
 }
 
+export type Status = "Not connected" | "Offline" | "Syncing" | "Synced" | "Error";
+
 interface Session {
 	engine: Engine;
 	editors: Editors;
@@ -24,37 +26,45 @@ interface Session {
 	store: DatabaseStore;
 }
 
-const SETTINGS_KEY = "livewire";
+/** Where version 0.1 kept its settings. */
+const OLD_SETTINGS_KEY = "livewire";
 
 /** Obsidian's own requests are not limited to servers that allow web pages to call them. */
-const post: Post = async (url, body) => {
-	const response = await requestUrl({ url, method: "POST", contentType: "application/json", body: JSON.stringify(body), throw: false });
+const post: Post = async (url, body, token) => {
+	const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+	const response = await requestUrl({ url, method: "POST", contentType: "application/json", headers, body: JSON.stringify(body), throw: false });
 	return { status: response.status, text: response.text };
 };
 
 export default class Livewire extends Plugin {
-	settings: Settings = { device: Platform.isTablet ? "Tablet" : Platform.isMobile ? "Phone" : "Laptop" };
-	status = "Not connected";
+	settings: Settings = { device: defaultName() };
+	status: Status = "Not connected";
 	private readonly settingsTab = new SettingsTab(this);
 	private statusBar: HTMLElement | undefined;
 	private session: Session | undefined;
 
-	override onload(): void {
-		// Kept out of the vault, so the device's token is never synced or committed with the notes.
-		Object.assign(this.settings, this.app.loadLocalStorage(SETTINGS_KEY));
+	override async onload(): Promise<void> {
+		await this.loadSettings();
 		this.statusBar = this.addStatusBarItem();
+		this.statusBar.addClass("mod-clickable");
+		this.registerDomEvent(this.statusBar, "click", () => this.openSettings());
 		this.setStatus(this.status);
 		this.addSettingTab(this.settingsTab);
 		this.registerObsidianProtocolHandler("livewire", ({ server, id, code }) => {
 			const invitation = checkInvitation({ server, vault: id, code });
-			if (!invitation) new Notice("This pairing link is not complete. Scan the QR code again.");
+			if (!invitation) new Notice("This pairing link is not complete. Scan the QR code again, or copy the whole link.");
 			// Any web page can open such a link, and joining a stranger's vault would send them every note.
 			else confirmPairing(this, invitation);
 		});
 		this.registerDomEvent(document, "visibilitychange", () => {
 			if (document.visibilityState === "visible") this.live?.wake();
 		});
-		this.registerDomEvent(window, "online", () => this.live?.wake());
+		const wake = () => this.live?.wake();
+		this.registerDomEvent(window, "online", wake);
+		// Only Android tells when it moves between Wi-Fi and mobile data without losing its network.
+		const { connection } = navigator as { connection?: EventTarget };
+		connection?.addEventListener("change", wake);
+		this.register(() => connection?.removeEventListener("change", wake));
 		this.registerEditorExtension(editorSlot);
 		this.register(
 			trackViews(this.app.workspace, {
@@ -93,23 +103,51 @@ export default class Livewire extends Plugin {
 	}
 
 	async join(invitation: Invitation): Promise<void> {
-		this.connect(await joinVault(post, invitation, this.settings.device));
+		await this.connect(await joinVault(post, invitation, this.settings.device));
 	}
 
-	async create(server: string, setupCode: string): Promise<void> {
-		this.connect(await createVault(post, server, setupCode, this.settings.device));
+	async create(server: string, key: string): Promise<void> {
+		await this.connect(await createVault(post, server, key, this.settings.device));
 	}
 
-	/** Without a connection, syncing stops. Notes stay where they are. */
-	connect(connection?: Connection): void {
-		this.save({ ...this.settings, connection });
+	async rename(device: string): Promise<void> {
+		if (!device || device === this.settings.device) return;
+		if (!this.live) throw new Error("Not connected");
+		await this.live.call("renameDevice", device);
+		await this.save({ ...this.settings, device });
+		// Cursors carry the name from when their note was opened.
 		this.stop();
 		void this.start();
 	}
 
-	save(settings: Settings): void {
+	/** Without a connection, syncing stops. Notes stay where they are. */
+	async connect(connection?: Connection): Promise<void> {
+		const old = this.settings.connection;
+		await this.save({ ...this.settings, connection });
+		this.stop();
+		// Only tidies the list of devices, so it does not matter if this fails.
+		if (old) void leaveVault(post, old).catch(() => {});
+		void this.start();
+	}
+
+	async save(settings: Settings): Promise<void> {
 		this.settings = settings;
-		this.app.saveLocalStorage(SETTINGS_KEY, settings);
+		await saveSettings(this.app, settings);
+	}
+
+	private async loadSettings(): Promise<void> {
+		const saved = await loadSettings<Settings>(this.app);
+		const old = this.app.loadLocalStorage(OLD_SETTINGS_KEY) as Settings | null;
+		Object.assign(this.settings, saved ?? old);
+		if (!old) return;
+		await this.save(this.settings);
+		this.app.saveLocalStorage(OLD_SETTINGS_KEY, null);
+	}
+
+	private openSettings(): void {
+		const { setting } = this.app as unknown as { setting: { open(): void; openTabById(id: string): void } };
+		setting.open();
+		setting.openTabById(this.manifest.id);
 	}
 
 	private async start(): Promise<void> {
@@ -129,14 +167,13 @@ export default class Livewire extends Plugin {
 				editors.hideCursors();
 			},
 			onRemoved: () => {
-				this.connect(undefined);
+				void this.connect(undefined);
 				new Notice("This device was removed from the vault, so it no longer syncs. Your notes are still here.", 0);
 			},
 			onUpdate: (note, version, update) => void engine.receive(note, version, update),
 			onCursor: (note, update) => editors.receiveCursor(note, update),
 		});
-		const { appId } = this.app as unknown as { appId: string };
-		const store = new DatabaseStore(`livewire/${appId}/${connection.server}/${connection.vault}`);
+		const store = new DatabaseStore(this.app, connection);
 		const engine = new Engine({ files: vaultFiles(this.app), store, remote: live, onError });
 		const editors = new Editors({
 			workspace: this.app.workspace,
@@ -164,7 +201,7 @@ export default class Livewire extends Plugin {
 		void session.engine.settled().then(() => session.store.close());
 	}
 
-	private async syncAll(): Promise<void> {
+	async syncAll(): Promise<void> {
 		const session = this.session;
 		if (!session) return;
 		this.setStatus("Syncing");
@@ -183,9 +220,15 @@ export default class Livewire extends Plugin {
 		session.editors.refresh();
 	}
 
-	private setStatus(status: string): void {
+	private setStatus(status: Status): void {
 		this.status = status;
 		this.statusBar?.setText(`Sync: ${status}`);
 		this.settingsTab.refresh();
 	}
+}
+
+function defaultName(): string {
+	if (Platform.isIosApp) return Platform.isTablet ? "iPad" : "iPhone";
+	if (Platform.isAndroidApp) return Platform.isTablet ? "Android tablet" : "Android phone";
+	return Platform.isMacOS ? "Mac" : Platform.isWin ? "Windows computer" : "Linux computer";
 }

@@ -9,7 +9,7 @@ import { Engine } from "../client/engine.ts";
 import type { Files, Store } from "../client/engine.ts";
 import { HttpRemote } from "../client/http.ts";
 import type { NoteRecord } from "../client/note.ts";
-import { joinVault, readInvitation } from "../client/pairing.ts";
+import { joinVault, leaveVault, readInvitation } from "../client/pairing.ts";
 import type { Post } from "../client/pairing.ts";
 import type { Connection } from "../src/protocol.ts";
 
@@ -99,8 +99,9 @@ function folderStore(root: string): Store {
 	};
 }
 
-const post: Post = async (url, body) => {
-	const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const post: Post = async (url, body, token) => {
+	const headers = { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) };
+	const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
 	return { status: response.status, text: await response.text() };
 };
 
@@ -108,11 +109,13 @@ async function pair(root: string, link: string, name: string): Promise<void> {
 	const invitation = readInvitation(link);
 	if (!invitation) throw new Error("That is not a pairing link");
 	const connection = await joinVault(post, invitation, name);
+	const old = await readOrNull(join(root, STATE_FOLDER, CONNECTION_FILE));
 	await mkdir(join(root, STATE_FOLDER), { recursive: true });
 	// Keeps the token out of git, if the folder is in a repository.
 	await writeFile(join(root, STATE_FOLDER, ".gitignore"), "*\n");
 	await rm(join(root, STATE_FOLDER, "notes"), { recursive: true, force: true });
 	await writeFile(join(root, STATE_FOLDER, CONNECTION_FILE), JSON.stringify(connection), { mode: 0o600 });
+	if (old !== null) await leaveVault(post, JSON.parse(old) as Connection).catch(() => {});
 	console.log(`Connected ${root}. Run "livewire sync" to fetch the notes.`);
 }
 

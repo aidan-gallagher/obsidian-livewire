@@ -9,14 +9,12 @@ import { chromium } from "playwright-core";
 import type { Browser } from "playwright-core";
 
 import { invitationLink } from "../client/pairing.ts";
-import { Auth } from "../src/auth.ts";
 import { ObsidianApp, retry } from "./app.ts";
 
 /** Set both to test a deployed server. Without them, one is started here. */
-const { E2E_SERVER, E2E_SETUP_CODE } = process.env;
+const { E2E_SERVER, E2E_KEY } = process.env;
 const SERVER = E2E_SERVER || "http://127.0.0.1:8790";
-const SERVER_KEY = "only-for-tests-0123456789-0123456789";
-const setupCode = E2E_SETUP_CODE || (await new Auth(SERVER_KEY).setupCode());
+const SERVER_KEY = E2E_KEY || "only-for-tests-0123456789-0123456789";
 const root = await mkdtemp(join(tmpdir(), "e2e-"));
 const shots = "e2e/screenshots";
 const run = promisify(execFile);
@@ -84,16 +82,19 @@ await Promise.all(apps.map((app) => app.start()));
 await check("starting a vault, then pairing by QR code, works through the screens", async () => {
 	for (const app of apps) await app.enable();
 	await laptop.openSettings();
-	await laptop.fill("Server", SERVER);
-	await laptop.fill("Setup code", "wrong");
+	await laptop.press("No, this is my first");
+	await laptop.fill("Server address", SERVER);
+	await laptop.fill("Key", "wrong");
 	await laptop.press("Start");
-	await laptop.see("The setup code is wrong");
-	await laptop.fill("Setup code", setupCode);
+	await laptop.see("That is not this server's key");
+	await laptop.fill("Key", SERVER_KEY);
 	await laptop.press("Start");
-	await laptop.setting("Status: Synced");
+	await laptop.setting("Your notes are up to date");
+	await laptop.see("Add another device to see your notes there too");
 
 	// Read off the screen, like a phone's camera does.
 	await laptop.press("Show QR code");
+	await laptop.see("Waiting for your device…");
 	const qrCode = await laptop.find((page) => page.getByAltText("Pairing QR code"));
 	await qrCode.page().screenshot({ path: `${shots}/qr-laptop.png` });
 	const link = (await run("zbarimg", ["--quiet", "--raw", `${shots}/qr-laptop.png`])).stdout.trim();
@@ -106,13 +107,17 @@ await check("starting a vault, then pairing by QR code, works through the screen
 	const obsidianLink = (await page.getByRole("link", { name: "Open in Obsidian" }).getAttribute("href"))!;
 
 	await phone.openLink(obsidianLink);
-	const question = await phone.see("will be shared with");
+	const question = await phone.see("will be copied into this vault");
 	await question.page().screenshot({ path: `${shots}/confirm-phone.png` });
 	const began = Date.now();
 	await phone.press("Sync this vault");
 	await retry(async () => assert.equal(await phone.status(), "Synced"), 60_000);
 	const took = Date.now() - began;
 	assert.deepEqual(await phone.files(), notes);
+	const connected = await laptop.see("✓ Phone connected");
+	await connected.page().screenshot({ path: `${shots}/connected-laptop.png` });
+	await laptop.press("Done");
+	await laptop.see("Syncing with 1 other device.");
 
 	await tablet.openLink(obsidianLink);
 	await tablet.press("Sync this vault");
@@ -122,13 +127,17 @@ await check("starting a vault, then pairing by QR code, works through the screen
 	return `the phone got ${Object.keys(notes).length} notes in ${took} ms`;
 });
 
-await check("pairing by pasting the link works too", async () => {
-	const { connection } = await laptop.settings();
+await check("pairing with a copied link works too", async () => {
+	await laptop.press("Copy link");
+	const waiting = await laptop.see("Waiting for it to connect…");
+	const link = await waiting.page().evaluate(() => navigator.clipboard.readText());
 	await tablet.openSettings();
-	await tablet.fill("Connect to a vault", invitationLink({ ...connection!, code: await laptop.invite() }));
+	await tablet.press("Yes, connect to it");
+	await tablet.fill("Or paste the link here", link);
 	await tablet.press("Connect");
 	await tablet.press("Sync this vault");
-	const status = await tablet.setting("Status: Synced", 60_000);
+	const status = await tablet.setting("Your notes are up to date", 60_000);
+	await laptop.see("✓ Tablet connected");
 	assert.deepEqual(await tablet.files(), notes);
 	await tablet.setting("Laptop");
 	await tablet.setting("Phone");
@@ -429,10 +438,46 @@ await check("every device holds identical files, with no conflict copies", async
 	return `${Object.keys(all[0]!).length} files`;
 });
 
+await check("a new device name shows on the other devices", async () => {
+	await laptop.openSettings();
+	await tablet.openSettings();
+	await (await tablet.see("Advanced")).click();
+	const field = (await tablet.setting("This device's name")).locator("input");
+	await field.fill("Kitchen tablet");
+	await field.press("Tab");
+	await laptop.setting("Kitchen tablet");
+	await field.fill("Tablet");
+	await field.press("Tab");
+	await laptop.setting("Tablet");
+});
+
+await check("a device can leave and come back, and a crash straight after does not undo that", async () => {
+	await tablet.press("Disconnect");
+	const question = await tablet.see("Disconnect this device?");
+	await question.page().locator(".modal").getByRole("button", { name: "Disconnect" }).last().click();
+	await tablet.see("Do you already use Livewire on another device?");
+	await retry(async () => assert.equal(await (await laptop.setting("Phone")).page().getByText("Tablet", { exact: true }).count(), 0));
+	const { connection } = await laptop.settings();
+	const link = new URL(invitationLink({ ...connection!, code: await laptop.invite() }));
+	const given = new URLSearchParams(link.hash.slice(1));
+	await tablet.openLink(`obsidian://livewire?${new URLSearchParams({ server: link.origin, id: given.get("vault")!, code: given.get("code")! })}`);
+	await tablet.press("Sync this vault");
+	await tablet.see("Connected. Your notes are syncing.");
+	await tablet.quit("SIGKILL");
+	await tablet.start();
+	await retry(async () => assert.equal(await tablet.status(), "Synced"));
+	await laptop.setting("Tablet");
+	assert.deepEqual(await tablet.files(), await laptop.files());
+});
+
 await check("removing a device cuts it off, and leaves its notes", async () => {
 	const before = await phone.files();
 	await laptop.openSettings();
-	await (await laptop.setting("Phone")).getByRole("button", { name: "Remove" }).click();
+	await (await laptop.setting("Phone")).getByLabel("Options for Phone").click();
+	await (await laptop.find((page) => page.locator(".menu-item", { hasText: "Remove" }))).click();
+	const question = await laptop.see("Remove “Phone”?");
+	await question.page().screenshot({ path: `${shots}/remove-laptop.png` });
+	await laptop.press("Remove");
 	await phone.see("This device was removed from the vault");
 	assert.equal(await phone.status(), "Not connected");
 	await laptop.closeSettings();

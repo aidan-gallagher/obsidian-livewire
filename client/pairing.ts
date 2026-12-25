@@ -1,8 +1,8 @@
 import { API } from "../src/protocol.ts";
-import type { Connection } from "../src/protocol.ts";
+import type { Call, Connection } from "../src/protocol.ts";
 
 /** Sends JSON and returns what comes back. Obsidian and Node do this differently. */
-export type Post = (url: string, body: unknown) => Promise<{ status: number; text: string }>;
+export type Post = (url: string, body: unknown, token?: string) => Promise<{ status: number; text: string }>;
 
 export interface Invitation {
 	server: string;
@@ -31,8 +31,18 @@ export async function joinVault(post: Post, { server, vault, code }: Invitation,
 }
 
 /** Makes a new, empty vault on the server, with this as its first device. */
-export async function createVault(post: Post, server: string, setupCode: string, device: string): Promise<Connection> {
-	return await connect(post, cleanServer(server), API, { code: setupCode, device });
+export async function createVault(post: Post, server: string, key: string, device: string): Promise<Connection> {
+	return await connect(post, cleanServer(server), API, { code: key, device });
+}
+
+/** Takes this device off the vault's list. Without it, a device that pairs again would be listed twice. */
+export async function leaveVault(post: Post, { server, vault, token }: Connection): Promise<void> {
+	const call: Call = { type: "removeDevice", request: deviceId(token) };
+	await post(`${server}${API}/${encodeURIComponent(vault)}/call`, call, token);
+}
+
+export function deviceId(token: string): string {
+	return token.split(".")[0]!;
 }
 
 async function connect(post: Post, server: string, path: string, body: unknown): Promise<Connection> {

@@ -9,7 +9,7 @@
 		"build:plugin": "esbuild plugin/main.ts --bundle --format=cjs --target=es2022 --external:obsidian --external:@codemirror/* --outfile=dist/plugin/main.js && cp manifest.json dist/plugin/",
 		"build:cli": "esbuild cli/main.ts --bundle --format=esm --platform=node --target=node22 --outfile=dist/livewire.mjs",
 		"deploy": "cf deploy",
-		"setup-code": "node scripts/setup-code.ts",
+		"key": "node scripts/key.ts",
 		"test": "vitest run",
 		"typecheck": "cf workers types && tsc && tsc -p client"
 	},

@@ -2,10 +2,12 @@ import type { App } from "obsidian";
 
 import type { Files, Store } from "../client/engine.ts";
 import type { NoteRecord } from "../client/note.ts";
+import type { Connection } from "../src/protocol.ts";
 
 const NOTES = "notes";
 /** Lists notes without loading their contents. */
 const SUMMARY = "summary";
+const SETTINGS = "settings";
 
 export function vaultFiles({ vault, fileManager }: App): Files {
 	let last: Promise<unknown> = Promise.resolve();
@@ -75,12 +77,46 @@ export function vaultFiles({ vault, fileManager }: App): Files {
 	};
 }
 
+/**
+ * Settings are kept in this device's app data rather than the vault, so its token is never synced or committed with the notes.
+ * They are not in Obsidian's `saveLocalStorage`, because that reaches the disk seconds later, and a crash before then would undo a pairing.
+ */
+export async function loadSettings<Settings>(app: App): Promise<Settings | undefined> {
+	const database = await openSettings(app);
+	const settings = await finished<Settings | undefined>(database.transaction(SETTINGS).objectStore(SETTINGS).get(SETTINGS));
+	database.close();
+	return settings;
+}
+
+/** Resolves once the settings are safely on the disk. */
+export async function saveSettings(app: App, settings: unknown): Promise<void> {
+	const database = await openSettings(app);
+	const transaction = database.transaction(SETTINGS, "readwrite", { durability: "strict" });
+	transaction.objectStore(SETTINGS).put(settings, SETTINGS);
+	await new Promise<void>((resolve, reject) => {
+		transaction.oncomplete = () => resolve();
+		transaction.onabort = () => reject(transaction.error);
+	});
+	database.close();
+}
+
+function openSettings(app: App): Promise<IDBDatabase> {
+	const request = indexedDB.open(databaseName(app), 1);
+	request.onupgradeneeded = () => request.result.createObjectStore(SETTINGS);
+	return finished(request);
+}
+
+/** Vaults on one device share its app data. */
+function databaseName(app: App): string {
+	return `livewire/${(app as unknown as { appId: string }).appId}`;
+}
+
 /** Lives in this device's app data rather than the vault, so it is never synced or committed with the notes. */
 export class DatabaseStore implements Store {
 	private readonly database: Promise<IDBDatabase>;
 
-	constructor(name: string) {
-		const request = indexedDB.open(name, 1);
+	constructor(app: App, { server, vault }: Connection) {
+		const request = indexedDB.open(`${databaseName(app)}/${server}/${vault}`, 1);
 		// IndexedDB cannot index booleans, hence `deletedKey`.
 		request.onupgradeneeded = () => request.result.createObjectStore(NOTES).createIndex(SUMMARY, ["path", "deletedKey"]);
 		this.database = finished(request);

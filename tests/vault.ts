@@ -3,18 +3,17 @@ import { inject } from "vitest";
 import { HttpRemote } from "../client/http.ts";
 import { createVault } from "../client/pairing.ts";
 import type { Post } from "../client/pairing.ts";
-import { Auth } from "../src/auth.ts";
 import { API } from "../src/protocol.ts";
 import type { Call, CallReply, Connection } from "../src/protocol.ts";
 import { SERVER_KEY } from "./server.ts";
 
-export const post: Post = async (url, body) => {
-	const response = await fetch(url, { method: "POST", body: JSON.stringify(body) });
+export const post: Post = async (url, body, token) => {
+	const response = await fetch(url, { method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body: JSON.stringify(body) });
 	return { status: response.status, text: await response.text() };
 };
 
 export async function newVault(): Promise<Connection> {
-	return await createVault(post, inject("server"), await new Auth(SERVER_KEY).setupCode(), "First device");
+	return await createVault(post, inject("server"), SERVER_KEY, "First device");
 }
 
 export async function call(connection: Connection, call: Call): Promise<{ status: number; reply: CallReply }> {

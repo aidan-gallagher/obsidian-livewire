@@ -13,14 +13,14 @@ Livewire is an early version. It syncs notes only, without pictures or version h
 1. Press the button above to start your own server.
 2. Open your new server's address and follow its instructions to give it a key.
 3. In Obsidian, install **BRAT** from Community plugins, then use it to add `aidan-gallagher/obsidian-livewire`. Pick **Latest version**, because BRAT does nothing without one.
-4. In **Settings → Livewire**, enter the server's address, and the key as the setup code. Press **Start**.
-5. To add another device, press **Show QR code** and scan it.
+4. In **Settings → Livewire**, press **No, this is my first**. Enter the server's address and key, and press **Start**.
+5. To add a phone or tablet, press **Show QR code** and scan it. To add a computer, press **Copy link** and open the link on it.
 
 [The website](https://obsidian-livewire-site.aidangallagher.workers.dev/set-up) has each step in detail, and a way to do it from a terminal. It also explains [how Livewire works](https://obsidian-livewire-site.aidangallagher.workers.dev/how-it-works).
 
 ## Sync a folder without Obsidian
 
-The `livewire` command syncs a plain folder once and exits, for a server or an AI agent. In Obsidian, press **Show QR code**, then **Copy link**:
+The `livewire` command syncs a plain folder once and exits, for a server or an AI agent. In **Settings → Livewire** in Obsidian, press **Copy link**, then:
 
 ```bash
 npm install
@@ -49,14 +49,13 @@ flowchart LR
 | `site/` | The website, which is a separate Worker |
 | `tests/` | Tests of the engine and command against the real server, running locally |
 | `e2e/` | Tests with three real Obsidian apps |
-| `scripts/` | Making a vault with the plugin in it, printing the setup code, and releasing the plugin |
+| `scripts/` | Making a vault with the plugin in it, making a server's key, and releasing the plugin |
 
 ## Who can read the notes
 
-- The **setup code** lets someone start a new vault, but not open yours.
 - A **pairing link** (the QR code) adds one device to a vault. It works once, for ten minutes.
 - Each device then has its own **token**, kept outside the vault. To cut a device off, remove it in **Settings → Livewire**. The device keeps the notes it already has.
-- The server's key, `SERVER_KEY`, signs all of these, and works as the setup code too. Whoever has the key can open every vault, and changing it disconnects every device.
+- The server's **key**, `SERVER_KEY`, starts new vaults and signs all of the above. Whoever has it can open every vault, and changing it disconnects every device.
 
 Notes are encrypted on the way to Cloudflare, but not from Cloudflare: the Worker can read them.
 
@@ -73,9 +72,9 @@ e2e/run.sh   # needs Obsidian. Use a spare machine, because it closes Obsidian a
 To run the Obsidian tests over the internet, deploy a separate copy of the server with its own key:
 
 ```bash
-code=$(npm run --silent setup-code -- /tmp/e2e-secrets.json)
+key=$(npm run --silent key -- /tmp/e2e-secrets.json)
 npm run deploy -- --mode e2e --secrets-file /tmp/e2e-secrets.json
-E2E_SERVER=https://obsidian-livewire-e2e.<your subdomain>.workers.dev E2E_SETUP_CODE=$code e2e/run.sh
+E2E_SERVER=https://obsidian-livewire-e2e.<your subdomain>.workers.dev E2E_KEY=$key e2e/run.sh
 ```
 
 - **Server:** `npm run deploy`. Each push to `main` also deploys it, if the tests pass.
@@ -86,7 +85,6 @@ E2E_SERVER=https://obsidian-livewire-e2e.<your subdomain>.workers.dev E2E_SETUP_
 
 - Pictures and other attachments
 - Version history, and a readable copy of the notes in R2
-- If Obsidian crashes soon after pairing, it can forget the connection
 - Empty folders, and names that differ only in upper and lower case, are not handled
 
 ## Licence

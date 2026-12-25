@@ -119,7 +119,7 @@ export class ObsidianApp {
 				await plugins.setEnable(true);
 				await plugins.enablePluginAndSave(id);
 				const plugin = plugins.plugins[id];
-				plugin.save({ ...plugin.settings, device });
+				await plugin.save({ ...plugin.settings, device });
 			},
 			[PLUGIN, this.name] as const,
 		);
@@ -159,7 +159,7 @@ export class ObsidianApp {
 
 	/** The row of the settings screen with this name. */
 	setting(name: string, timeoutMs?: number): Promise<Locator> {
-		return this.find((page) => page.locator(".setting-item", { has: page.locator(".setting-item-name", { hasText: name }) }), timeoutMs);
+		return this.find((page) => page.locator(".setting-item", { has: page.locator(".setting-item-name", { hasText: new RegExp(`^${name}$`) }) }), timeoutMs);
 	}
 
 	async fill(setting: string, text: string): Promise<void> {
@@ -175,10 +175,11 @@ export class ObsidianApp {
 		return this.page.evaluate((id) => (window as any).app.plugins.plugins[id]?.status, PLUGIN);
 	}
 
-	async quit(): Promise<void> {
+	/** With SIGKILL, Obsidian gets no chance to save anything first, like in a crash. */
+	async quit(signal: "SIGTERM" | "SIGKILL" = "SIGTERM"): Promise<void> {
 		await this.browser?.close().catch(() => {});
 		const exited = new Promise((resolve) => this.process!.once("exit", resolve));
-		process.kill(-this.process!.pid!, "SIGTERM");
+		process.kill(-this.process!.pid!, signal);
 		await exited;
 	}
 
