@@ -78,8 +78,8 @@ npm run deploy -- --mode e2e --secrets-file /tmp/e2e-secrets.json
 E2E_SERVER=https://obsidian-livewire-e2e.<your subdomain>.workers.dev E2E_SETUP_CODE=$code e2e/run.sh
 ```
 
-- **Server:** `npm run deploy`
-- **Website:** `npm run deploy:site`
+- **Server:** `npm run deploy`. Each push to `main` also deploys it, if the tests pass.
+- **Website:** `npm run deploy:site`. Each push to `main` that changes `site/` also deploys it.
 - **Plugin:** raise `version` in `manifest.json`, commit, push, and run `scripts/release-plugin.sh`. BRAT then updates it on each device.
 
 ## Not done yet
