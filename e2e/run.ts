@@ -14,9 +14,9 @@ import { ObsidianApp, retry } from "./app.ts";
 
 /** Set both to test a deployed server. Without them, one is started here. */
 const { E2E_SERVER, E2E_SETUP_CODE } = process.env;
-const SERVER = E2E_SERVER ?? "http://127.0.0.1:8790";
+const SERVER = E2E_SERVER || "http://127.0.0.1:8790";
 const SERVER_KEY = "only-for-tests-0123456789-0123456789";
-const setupCode = E2E_SETUP_CODE ?? (await new Auth(SERVER_KEY).setupCode());
+const setupCode = E2E_SETUP_CODE || (await new Auth(SERVER_KEY).setupCode());
 const root = await mkdtemp(join(tmpdir(), "e2e-"));
 const shots = "e2e/screenshots";
 const run = promisify(execFile);
@@ -135,6 +135,11 @@ await check("pairing by pasting the link works too", async () => {
 	await status.page().screenshot({ path: `${shots}/devices-tablet.png` });
 	for (const app of apps) await app.closeSettings();
 });
+
+if (failures) {
+	console.log("Stopped, because the other tests need these devices to be connected");
+	process.exit(1);
+}
 
 await check("typing appears live in another window", async () => {
 	await openLive("live.md", laptop, phone);

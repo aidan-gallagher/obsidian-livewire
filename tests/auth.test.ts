@@ -75,6 +75,17 @@ describe("access", () => {
 		expect(connected.files.get("a.md")).toBe("text");
 	});
 
+	it("is refused for input that makes no sense", async () => {
+		const vault = await newVault();
+		const send = async (path: string, body: string) =>
+			(await fetch(`${vault.server}${API}${path}`, { method: "POST", headers: { Authorization: `Bearer ${vault.token}` }, body })).json();
+		for (const body of ["", "not json", "null", "[]", "3"]) {
+			expect(await send("", body)).toEqual({ error: "The setup code is wrong" });
+			expect(await send(`/${vault.vault}/join`, body)).toEqual({ error: expect.stringContaining("already used or has expired") });
+			expect(await send(`/${vault.vault}/call`, body)).toEqual({ error: "The server does not know this request" });
+		}
+	});
+
 	it("is not given by the address alone", async () => {
 		const { server, vault } = await newVault();
 		for (const path of ["", "/live", "/call", "/list", "/devices"]) {

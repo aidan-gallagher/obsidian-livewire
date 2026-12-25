@@ -36,10 +36,17 @@ export interface EngineOptions {
 	onError?: (path: string, error: unknown) => void;
 }
 
+/** What an editor holds at the moment it is attached. */
+export interface EditorContent {
+	text: string;
+	/** The text it last loaded from its file, or last began to save there. */
+	saved: string | null;
+	/** Whether that save is still running. */
+	saving: boolean;
+}
+
 const SEND_DELAY_MS = 50;
 const PARALLEL_NOTES = 8;
-/** How long an editor gets to show text this engine wrote to its file. */
-const EDITOR_RELOAD_MS = 1000;
 /** If at least this many notes, and most of them, vanish at once, that is a problem with the folder rather than a wish to delete them. */
 const SUSPICIOUS_LOSS = 10;
 
@@ -84,7 +91,6 @@ export class Engine {
 	private readonly open = new Map<string, Note>();
 	private readonly queues = new Map<string, Promise<unknown>>();
 	private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
-	private readonly wroteAt = new Map<string, number>();
 
 	constructor(options: EngineOptions) {
 		this.options = options;
@@ -190,7 +196,7 @@ export class Engine {
 	 * Attaches an editor to a note. `bind` runs once the note holds exactly the editor's text, and must connect the two before returning.
 	 * Resolves to false when that is not possible yet, and the caller should try again later.
 	 */
-	async attach(path: string, editorText: () => string | undefined, bind: (note: Note) => void): Promise<boolean> {
+	async attach(path: string, read: () => EditorContent | undefined, bind: (note: Note) => void): Promise<boolean> {
 		const id = this.places.idAt(path);
 		if (id === undefined) return false;
 		return await this.run(id, async () => {
@@ -204,13 +210,17 @@ export class Engine {
 				return false;
 			}
 
-			const text = editorText();
+			const editor = read();
 			// Editors normalise line endings, so a note with Windows ones can never match.
-			if (text === undefined || note.text.includes("\r")) return false;
-			if (text !== note.text) {
-				if (note.editors || Date.now() - (this.wroteAt.get(id) ?? 0) < EDITOR_RELOAD_MS) return false;
-				note.edit(text);
+			if (!editor || note.text.includes("\r")) return false;
+			// The file changed, and either the editor or this engine has not seen it yet.
+			if (!note.editors && !editor.saving && editor.saved !== note.disk) return false;
+			if (editor.text !== note.text) {
+				if (note.editors) return false;
+				note.edit(editor.text);
 			}
+			// Without this, the saved text would later look like another program's edit, and be added a second time.
+			if (editor.saving) note.disk = editor.saved;
 
 			bind(note);
 			note.editors++;
@@ -443,7 +453,6 @@ export class Engine {
 			const path = this.places.pathOf(note.id);
 			if (path === undefined) return;
 			const text = note.text;
-			this.wroteAt.set(note.id, Date.now());
 			if (await files.write(path, text, note.disk)) {
 				note.disk = text;
 			} else if (note.disk === null) {

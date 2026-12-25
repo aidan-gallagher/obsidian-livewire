@@ -99,11 +99,13 @@ export class Editors {
 	}
 
 	private async attach(view: MarkdownView, path: string): Promise<boolean> {
-		const editorText = () => {
+		const read = () => {
 			const usable = !this.stopped && view.file?.path === path && view.getMode() === "source" && !isBound(view);
-			return usable && showsItsFile(view) ? editorView(view).state.doc.toString() : undefined;
+			if (!usable || !showsItsFile(view)) return undefined;
+			const { lastSavedData, saving } = view as unknown as ViewInternals;
+			return { text: editorView(view).state.doc.toString(), saved: lastSavedData, saving };
 		};
-		return await this.options.engine.attach(path, editorText, (note) => {
+		return await this.options.engine.attach(path, read, (note) => {
 			editorView(view).dispatch({ effects: slot.reconfigure(this.binding(note)) });
 		});
 	}

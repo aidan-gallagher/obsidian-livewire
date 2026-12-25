@@ -14,7 +14,7 @@ export default {
 
 		const auth = new Auth(env.SERVER_KEY);
 		if (pathname === API && request.method === "POST") {
-			const { code, device } = await request.json<{ code: string; device: string }>();
+			const { code, device } = await readJson(request);
 			if (!(await auth.isSetupCode(code))) return refuse("The setup code is wrong");
 			const vault = crypto.randomUUID();
 			const id = await ctx.exports.Vault.getByName(vault).addDevice(deviceName(device));
@@ -25,7 +25,7 @@ export default {
 		if (!pathname.startsWith(`${API}/`) || !vault || !action || rest.length > 0) return new Response("Not found", { status: 404 });
 
 		if (action === "join" && request.method === "POST") {
-			const { code, device } = await request.json<{ code: string; device: string }>();
+			const { code, device } = await readJson(request);
 			const invite = await auth.openInvite(vault, code);
 			const id = invite && (await ctx.exports.Vault.getByName(vault).join(invite, deviceName(device)));
 			if (!id) return refuse("This pairing link was already used or has expired. Make a new one on a device that is connected");
@@ -34,7 +34,7 @@ export default {
 
 		if (action === "call" && request.method === "POST") {
 			const device = await auth.deviceOf(vault, request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "");
-			const reply = device && (await ctx.exports.Vault.getByName(vault).call(device, await request.json<Call>()));
+			const reply = device && (await ctx.exports.Vault.getByName(vault).call(device, (await readJson(request)) as unknown as Call));
 			return reply ? Response.json(reply) : refuse("This device is not connected to the vault");
 		}
 
@@ -54,6 +54,12 @@ export default {
 		return new Response("Not found", { status: 404 });
 	},
 } satisfies ExportedHandler<Cloudflare.Env>;
+
+/** Anything that is not a JSON object counts as an empty one, which is then refused for what it lacks. */
+async function readJson(request: Request): Promise<Record<string, unknown>> {
+	const body: unknown = await request.json().catch(() => null);
+	return typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+}
 
 /** Browsers hide why a WebSocket could not be opened, so it is opened and closed again with a reason. */
 function refuseSocket(): Response {

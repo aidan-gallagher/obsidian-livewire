@@ -15,7 +15,7 @@ export class Device {
 	private readonly editors: { path: string }[] = [];
 	private readonly records = new Map<string, NoteRecord>();
 	private readonly connection: Connection;
-	private engine!: Engine;
+	engine!: Engine;
 	private live!: LiveRemote;
 	private started!: Promise<void>;
 	private connected = Promise.withResolvers<void>();
@@ -72,7 +72,8 @@ export class Device {
 	async open(path: string): Promise<Note> {
 		let opened: Note | undefined;
 		await until(async () => {
-			await this.engine.attach(path, () => this.files.get(path), (note) => (opened = note));
+			const text = this.files.get(path)!;
+			await this.engine.attach(path, () => ({ text, saved: text, saving: false }), (note) => (opened = note));
 			return opened !== undefined;
 		});
 		// Obsidian saves what is in the editor a moment after it changes.

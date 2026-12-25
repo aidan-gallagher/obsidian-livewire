@@ -328,6 +328,23 @@ describe("live", () => {
 		await until(() => phone.files.get("a.md") === note.text);
 	});
 
+	it("does not repeat text that was being saved when its editor was attached", async () => {
+		const laptop = device(await newVault(), { "a.md": "one" });
+		await laptop.online();
+		// Typed and being saved before the editor was attached, and not in the file yet.
+		let note: Note | undefined;
+		const editor = { text: "one two", saved: "one two", saving: true };
+		await laptop.engine.attach("a.md", () => editor, (attached) => (note = attached));
+		laptop.files.set("a.md", "one two");
+		// The pane switches away and back, and saves more, all before the first request is done.
+		const detached = laptop.engine.detach(note!);
+		laptop.files.set("a.md", "one two three");
+		await detached;
+		await laptop.engine.fileChanged("a.md");
+		await laptop.settled();
+		expect(laptop.files.get("a.md")).toBe("one two three");
+	});
+
 	it("repairs a server that is missing an edit", async () => {
 		const vault = await newVault();
 		const [laptop, phone] = [device(vault, { "a.md": "one" }), device(vault)];
