@@ -39,16 +39,6 @@ Every device has the whole vault, so you can read and edit everything without a 
 
 It also notices edits made while Obsidian was closed, or by another app. It compares the file with the last version it synced, and treats the difference as something you typed.
 
-## Moving and deleting notes
-
-| When this happens | Livewire does this |
-| --- | --- |
-| You move or rename a note | Moves it on the other devices. Every note has a permanent ID, separate from its name, so you can carry on typing in it while another device moves it |
-| You delete a note | Deletes it on the other devices. Each one follows its own **Deleted files** setting in Obsidian, which normally means the trash |
-| You edit a note that another device deleted | Keeps your edit, and brings the note back |
-| Two devices make a note with the same name | Keeps both. If they're different, one gets "conflict" and the time added to its name |
-| Ten or more notes, and over half the vault, go missing while Livewire isn't watching | Assumes something went wrong with the folder. It puts them back instead of deleting them everywhere |
-
 ## Where everything is kept
 
 | Place | What's there |
@@ -60,18 +50,6 @@ It also notices edits made while Obsidian was closed, or by another app. It comp
 The server runs in your own Cloudflare account. Each vault gets its own [Durable Object](https://developers.cloudflare.com/durable-objects/), which is a small server with its own database. It goes to sleep when nothing is happening.
 
 Livewire has no analytics. The plugin talks to your server and nothing else.
-
-## Who can get in
-
-| What they have | What they can do |
-| --- | --- |
-| Your server's key | Open every vault on the server. Keep it in a password manager |
-| A QR code or pairing link | Connect one device to one vault. It works once, for ten minutes |
-| A device that's connected | Read and change that vault, until you remove the device in **Settings → Livewire** |
-
-A removed device keeps the notes it already has, but gets nothing new.
-
-Your notes are encrypted on their way to the server. They aren't encrypted end to end, so the server itself can read them. That's why you run your own.
 
 ## Without Obsidian
 
