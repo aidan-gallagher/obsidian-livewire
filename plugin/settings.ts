@@ -2,7 +2,7 @@ import { ButtonComponent, Menu, Modal, moment, Notice, Platform, PluginSettingTa
 import type { App } from "obsidian";
 import qrcode from "qrcode-generator";
 
-import { deviceId, invitationLink, readInvitation } from "../client/pairing.ts";
+import { cleanServer, deviceId, invitationLink, readInvitation, Refusal } from "../client/pairing.ts";
 import type { Invitation } from "../client/pairing.ts";
 import type { Connection, Device } from "../src/protocol.ts";
 import type Livewire from "./main.ts";
@@ -67,7 +67,8 @@ export class SettingsTab extends PluginSettingTab {
 	private showQuestion(): void {
 		this.containerEl.empty();
 		new Setting(this.addGroup())
-			.setName("Do you already use Livewire on another device?")
+			.setName("Do you already use Livewire?")
+			.setDesc("On another device, or in another vault.")
 			.addButton((button) => button.setButtonText("Yes, connect to it").onClick(() => this.showJoin()))
 			.addButton((button) => button.setButtonText("No, this is my first").onClick(() => this.showStart()));
 	}
@@ -109,21 +110,40 @@ export class SettingsTab extends PluginSettingTab {
 		intro.createEl("a", { text: "setup guide", href: SETUP_GUIDE });
 		intro.appendText(" shows how to start one.");
 		let server = "";
-		let key = "";
+		let key: string | undefined;
 		const fields = this.addGroup();
 		new Setting(fields).setName("Server address").addText((text) => text.setPlaceholder("https://…").onChange((value) => (server = value.trim())));
-		new Setting(fields)
+		const keyField = new Setting(fields)
 			.setName("Key")
-			.setDesc("The one you saved when you set up the server.")
+			.setDesc("You gave this server a key. Enter it here, then press Start again.")
 			.addText((text) => {
 				text.inputEl.type = "password";
 				text.onChange((value) => (key = value.trim()));
 			});
+		keyField.settingEl.hide();
+		const create = async () => {
+			try {
+				await plugin.create(server, key);
+			} catch (error) {
+				const status = error instanceof Refusal ? error.status : undefined;
+				if (status === 409) {
+					tell(plugin, "The first device is already connected to this server", "To add a new device, open Settings → Livewire on a connected device, then press Show QR code or Show link.");
+				} else if (status === 401 && key === undefined) {
+					key = "";
+					keyField.settingEl.show();
+				} else throw error;
+			}
+		};
 		new Setting(fields).addButton((button) =>
 			button
 				.setButtonText("Start")
 				.setCta()
-				.onClick(() => attempt(button.buttonEl, () => plugin.create(server, key))),
+				.onClick(() =>
+					attempt(button.buttonEl, async () => {
+						cleanServer(server);
+						ask(plugin, `Sync “${plugin.app.vault.getName()}”?`, describeUpload(plugin, "your server"), "Sync this vault", create);
+					}),
+				),
 		);
 	}
 
@@ -151,6 +171,10 @@ export class SettingsTab extends PluginSettingTab {
 			.addButton((button) => button.setButtonText("Show link").onClick(() => attempt(button.buttonEl, () => this.showInvitation(connection, "link"))));
 
 		void this.watchDevices(this.addGroup("Your devices"), deviceId(connection.token));
+		new Setting(this.addGroup())
+			.setName("Another vault")
+			.setDesc("Syncs through the same server, separately from this one.")
+			.addButton((button) => button.setButtonText("Add another vault").onClick(() => attempt(button.buttonEl, () => this.showVaultInvitation(connection))));
 		this.showAdvanced(connection);
 	}
 
@@ -191,6 +215,12 @@ export class SettingsTab extends PluginSettingTab {
 			if (this.awaited === awaited) this.awaited = undefined;
 		};
 		modal.open();
+	}
+
+	private async showVaultInvitation({ server }: Connection): Promise<void> {
+		const { app, live } = this.plugin;
+		if (!live) throw new Error("Not connected");
+		new InvitationModal(app, invitationLink({ server, ...(await live.call("inviteVault", undefined)), isNew: true }), "vault").open();
 	}
 
 	/** Keeps the list of devices current until the screen closes. */
@@ -278,7 +308,7 @@ export class SettingsTab extends PluginSettingTab {
 			.setDesc("It stops syncing. Your notes stay here.")
 			.addButton((button) =>
 				button.setButtonText("Disconnect").onClick(() => {
-					const again = this.devices.length > 1 ? "a QR code or link from another device" : "your server's key, and start with a new vault there";
+					const again = this.devices.length > 1 ? "a QR code or link from another device" : "your server's key, and start with a new vault there. If it has no key, add one in Cloudflare";
 					ask(plugin, "Disconnect this device?", `It stops syncing. Your notes stay here. To connect again, you need ${again}.`, "Disconnect", () => plugin.connect(undefined));
 				}),
 			);
@@ -299,14 +329,32 @@ export function confirmPairing(plugin: Livewire, invitation: Invitation): void {
 	const { vault } = plugin.app;
 	const { host } = new URL(invitation.server);
 	const count = vault.getMarkdownFiles().length;
-	const effect = count
-		? `The ${count === 1 ? "one note" : `${count} notes`} in this vault will be shared with ${host}, and with every device connected there.`
-		: `Your notes on ${host} will be copied into this vault. Anything you write here will be shared with every device connected there.`;
+	const effect = invitation.isNew
+		? describeUpload(plugin, host)
+		: count
+			? `${countNotes(count)} in this vault will be shared with ${host}, and with every device connected there.`
+			: `Your notes on ${host} will be copied into this vault. Anything you write here will be shared with every device connected there.`;
 	const replaces = plugin.settings.connection ? " This replaces the vault it syncs with now." : "";
 	ask(plugin, `Sync “${vault.getName()}”?`, `${effect}${replaces} Only continue if you made this link yourself.`, "Sync this vault", async () => {
 		await plugin.join(invitation);
 		new Notice("Connected. Your notes are syncing.");
 	});
+}
+
+const countNotes = (count: number) => `The ${count === 1 ? "one note" : `${count} notes`}`;
+
+/** What starting a new vault on a server does. */
+function describeUpload(plugin: Livewire, where: string): string {
+	const count = plugin.app.vault.getMarkdownFiles().length;
+	return count ? `${countNotes(count)} in this vault will be uploaded to ${where}.` : `This vault has no notes yet. The ones you write will be uploaded to ${where}.`;
+}
+
+function tell(plugin: Livewire, title: string, text: string): void {
+	const modal = new Modal(plugin.app);
+	modal.setTitle(title);
+	modal.contentEl.createEl("p", { text });
+	new Setting(modal.contentEl).addButton((button) => button.setButtonText("Done").setCta().onClick(() => modal.close()));
+	modal.open();
 }
 
 function ask(plugin: Livewire, title: string, text: string, action: string, work: () => Promise<void>): void {
@@ -330,14 +378,14 @@ function ask(plugin: Livewire, title: string, text: string, action: string, work
 }
 
 class InvitationModal extends Modal {
-	constructor(app: App, link: string, as: "code" | "link") {
+	constructor(app: App, link: string, as: "code" | "link" | "vault") {
 		super(app);
 		if (as === "code") this.showCode(link);
-		else this.showLink(link);
+		else this.showLink(link, as === "vault");
 		const notes = this.contentEl.createEl("ul");
 		notes.setCssStyles({ color: "var(--text-muted)", fontSize: "var(--font-ui-small)", marginBottom: "0" });
 		notes.createEl("li", { text: "Works once, within 10 minutes" });
-		notes.createEl("li", { text: "Keep it private, as it gives access to your notes" });
+		notes.createEl("li", { text: `Keep it private, as it gives access to your ${as === "vault" ? "server" : "notes"}` });
 	}
 
 	private showCode(link: string): void {
@@ -350,8 +398,9 @@ class InvitationModal extends Modal {
 		image.setCssStyles({ display: "block", margin: "0 auto", width: "min(100%, 320px)", imageRendering: "pixelated" });
 	}
 
-	private showLink(link: string): void {
-		this.setTitle("Open this on the new computer");
+	private showLink(link: string, forVault: boolean): void {
+		this.setTitle(forVault ? "Paste this in the other vault" : "Open this on the new computer");
+		if (forVault) this.contentEl.createEl("p", { text: "Open that vault, go to Settings → Livewire, and press Yes, connect to it." });
 		const row = this.contentEl.createDiv();
 		row.setCssStyles({ display: "flex", gap: "var(--size-4-2)" });
 		const field = new TextComponent(row).setValue(link).inputEl;

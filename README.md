@@ -11,25 +11,27 @@ Livewire is an early version. It syncs notes only, without pictures or version h
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/aidan-gallagher/obsidian-livewire)
 
 1. Press the button above to start your own server.
-2. Open your new server's address and follow its instructions to give it a key.
-3. In Obsidian, install **BRAT** from Community plugins, then use it to add `aidan-gallagher/obsidian-livewire`. Pick **Latest version**, because BRAT does nothing without one.
-4. In **Settings → Livewire**, press **No, this is my first**. Enter the server's address and key, and press **Start**.
-5. To add a phone or tablet, press **Show QR code** and scan it. To add a computer, press **Show link** and open the link on it.
+2. In Obsidian, install **BRAT** from Community plugins, then use it to add `aidan-gallagher/obsidian-livewire`. Pick **Latest version**, because BRAT does nothing without one.
+3. In **Settings → Livewire**, press **No, this is my first**. Enter the server's address, which ends in `workers.dev`, and press **Start**, then **Sync this vault**.
+4. To add a phone or tablet, press **Show QR code** and scan it. To add a computer, press **Show link** and open the link on it.
 
 [The website](https://obsidian-livewire-site.aidangallagher.workers.dev/set-up) has each step in detail, and explains [how Livewire works](https://obsidian-livewire-site.aidangallagher.workers.dev/how-it-works).
 
 ### Start the server from a terminal
 
-This replaces steps 1 and 2, and doesn't need a GitHub account. You need Node.js 22.18 or later.
+This replaces step 1, and doesn't need a GitHub account. You need Node.js 22.18 or later.
 
 ```bash
 git clone https://github.com/aidan-gallagher/obsidian-livewire
 cd obsidian-livewire
 npm install
 npx cf auth login
-npm run --silent key   # makes your key and prints it
-npm run deploy -- --secrets-file ~/.config/obsidian-livewire/secrets.json   # prints your server's address
+npm run deploy   # prints your server's address
 ```
+
+### Sync more than one vault
+
+One server can hold several vaults, and a device in one can't read the others. In a vault that already syncs, go to **Settings → Livewire** and press **Add another vault**. Then open the other vault, install Livewire there, press **Yes, connect to it** and paste the link.
 
 ## Sync a folder without Obsidian
 
@@ -69,9 +71,20 @@ flowchart LR
 
 - A **pairing link** (the QR code) adds one device to a vault. It works once, for ten minutes.
 - Each device then has its own **token**, kept outside the vault. To cut a device off, remove it in **Settings → Livewire**. The device keeps the notes it already has.
-- The server's **key**, `SERVER_KEY`, starts new vaults and signs all of the above. Whoever has it can open every vault, and changing it disconnects every device.
+- The **first device** needs only the server's address. Once it has connected, nobody else gets in that way. Connect it soon after you start the server, because until then anyone who finds the address could go first.
+- The server signs all of the above with a **key** that it makes for itself and never shows. If you gave it a `SERVER_KEY`, it uses that instead.
 
 Notes are encrypted on the way to Cloudflare, but not from Cloudflare: the Worker can read them.
+
+### If you lose every device
+
+Nobody can make a pairing link any more, so you give the server a key of your own:
+
+1. In the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/workers-and-pages), open the Worker, then **Settings → Variables and Secrets → Add**.
+2. Choose the type **Secret**, name it `SERVER_KEY`, and enter at least 32 random characters. Save them in your password manager, because whoever has them can open every vault.
+3. In Obsidian, connect as if it's your first device. Livewire then asks for the key.
+
+This starts a new, empty vault. The old notes are still on the server, but Livewire can't fetch them yet, so keep a backup. Adding or changing `SERVER_KEY` also disconnects every device.
 
 ## Develop
 
@@ -98,6 +111,7 @@ E2E_SERVER=https://obsidian-livewire-e2e.<your subdomain>.workers.dev E2E_KEY=$k
 ## Not done yet
 
 - Pictures and other attachments
+- Getting your notes back from the server after losing every device
 - Version history, and a readable copy of the notes in R2
 - Empty folders, and names that differ only in upper and lower case, are not handled
 

@@ -11,10 +11,9 @@ import type { Browser } from "playwright-core";
 import { invitationLink } from "../client/pairing.ts";
 import { ObsidianApp, retry } from "./app.ts";
 
-/** Set both to test a deployed server. Without them, one is started here. */
+/** Set both to test a deployed server. Without an address, a server is started here. Without a key, it makes its own. */
 const { E2E_SERVER, E2E_KEY } = process.env;
 const SERVER = E2E_SERVER || "http://127.0.0.1:8790";
-const SERVER_KEY = E2E_KEY || "only-for-tests-0123456789-0123456789";
 const root = await mkdtemp(join(tmpdir(), "e2e-"));
 const shots = "e2e/screenshots";
 const run = promisify(execFile);
@@ -23,7 +22,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 let server: ChildProcess | undefined;
 async function startServer(): Promise<void> {
 	if (!E2E_SERVER) {
-		const env = { ...process.env, SERVER_KEY, CLOUDFLARE_INCLUDE_PROCESS_ENV: "true" };
+		const env = { ...process.env, SERVER_KEY: E2E_KEY ?? "", CLOUDFLARE_INCLUDE_PROCESS_ENV: "true" };
 		server = spawn("node_modules/.bin/vite", ["--port", "8790", "--host", "127.0.0.1"], { stdio: "ignore", detached: true, env });
 	}
 	await retry(async () => assert.ok((await fetch(`${SERVER}/pair`)).ok));
@@ -84,11 +83,21 @@ await check("starting a vault, then pairing by QR code, works through the screen
 	await laptop.openSettings();
 	await laptop.press("No, this is my first");
 	await laptop.fill("Server address", SERVER);
-	await laptop.fill("Key", "wrong");
-	await laptop.press("Start");
-	await laptop.see("That is not this server's key");
-	await laptop.fill("Key", SERVER_KEY);
-	await laptop.press("Start");
+	const start = async () => {
+		await laptop.press("Start");
+		const question = await laptop.see(`The ${Object.keys(notes).length} notes in this vault will be uploaded to your server.`);
+		await question.page().screenshot({ path: `${shots}/start-laptop.png` });
+		await laptop.press("Sync this vault");
+	};
+	await start();
+	if (E2E_KEY) {
+		await laptop.fill("Key", "wrong");
+		await start();
+		await laptop.see("That is not this server's key");
+		await laptop.press("Cancel");
+		await laptop.fill("Key", E2E_KEY);
+		await start();
+	}
 	await laptop.setting("Your notes are up to date");
 	await laptop.see("Add another device to see your notes there too");
 
@@ -127,6 +136,22 @@ await check("starting a vault, then pairing by QR code, works through the screen
 	assert.equal(await tablet.status(), "Not connected");
 	return `the phone got ${Object.keys(notes).length} notes in ${took} ms`;
 });
+
+if (!E2E_KEY) {
+	await check("the address alone does not let in a second device", async () => {
+		await tablet.openSettings();
+		await tablet.press("No, this is my first");
+		await tablet.fill("Server address", SERVER);
+		await tablet.press("Start");
+		await tablet.see("This vault has no notes yet.");
+		await tablet.press("Sync this vault");
+		const answer = await tablet.see("The first device is already connected to this server");
+		await answer.page().screenshot({ path: `${shots}/taken-tablet.png` });
+		await tablet.press("Done");
+		assert.equal(await tablet.status(), "Not connected");
+		await tablet.press("Back");
+	});
+}
 
 await check("pairing with a copied link works too", async () => {
 	await laptop.press("Show link");
@@ -461,7 +486,7 @@ await check("a device can leave and come back, and a crash straight after does n
 	await tablet.press("Disconnect");
 	const question = await tablet.see("Disconnect this device?");
 	await question.page().locator(".modal").getByRole("button", { name: "Disconnect" }).last().click();
-	await tablet.see("Do you already use Livewire on another device?");
+	await tablet.see("Do you already use Livewire?");
 	await retry(async () => assert.equal(await (await laptop.setting("Phone")).page().getByText("Tablet", { exact: true }).count(), 0));
 	const { connection } = await laptop.settings();
 	const link = new URL(invitationLink({ ...connection!, code: await laptop.invite() }));
@@ -474,6 +499,44 @@ await check("a device can leave and come back, and a crash straight after does n
 	await retry(async () => assert.equal(await tablet.status(), "Synced"));
 	await laptop.setting("Tablet");
 	assert.deepEqual(await tablet.files(), await laptop.files());
+});
+
+await check("another vault syncs through the same server, and stays separate", async () => {
+	const work = new ObsidianApp(root, "Work", 9304);
+	const workNotes = { "Plan.md": "for work\n" };
+	const before = await laptop.files();
+	await work.create(workNotes);
+	await work.start();
+	try {
+		await work.enable();
+		await laptop.openSettings();
+		await laptop.press("Add another vault");
+		await laptop.press("Copy link");
+		const copied = await laptop.see("Copied");
+		await copied.page().screenshot({ path: `${shots}/vault-laptop.png` });
+		const link = await copied.page().evaluate(() => navigator.clipboard.readText());
+		const page = await browser!.newPage({ viewport: { width: 390, height: 844 } });
+		await page.goto(link);
+		await page.screenshot({ path: `${shots}/vault-page.png` });
+		assert.equal(await page.locator("h1").textContent(), "Sync another vault");
+		assert.match((await page.getByRole("link", { name: "Open in Obsidian" }).getAttribute("href"))!, /&new=1$/);
+
+		await work.openSettings();
+		await work.press("Yes, connect to it");
+		await work.fill("Or paste the link here", link);
+		await work.press("Connect");
+		const question = await work.see("The one note in this vault will be uploaded to");
+		await question.page().screenshot({ path: `${shots}/confirm-work.png` });
+		await work.press("Sync this vault");
+		await work.setting("Your notes are up to date");
+		await work.write("Later.md", "also for work\n");
+		await sleep(2000);
+		assert.deepEqual(await work.files(), { ...workNotes, "Later.md": "also for work\n" });
+		assert.deepEqual(await laptop.files(), before);
+	} finally {
+		await work.quit().catch(() => {});
+		await laptop.closeSettings();
+	}
 });
 
 await check("removing a device cuts it off, and leaves its notes", async () => {

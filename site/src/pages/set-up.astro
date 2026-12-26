@@ -28,12 +28,7 @@ const INSTRUCTIONS = `My notes are Markdown files in the "notes" folder. Run "${
 			<Step tick title="Start your server">
 				<p>Press the button and sign in. Keep the settings it suggests. Cloudflare copies Livewire into your GitHub account and puts it online.</p>
 				<p><a class="button" href={`https://deploy.workers.cloudflare.com/?url=https://github.com/${REPO}`} target="_blank" rel="noopener">Deploy to Cloudflare</a></p>
-				<p>When it's done, open your new server's address. It ends in <code>workers.dev</code>. If you see an error, wait a minute and reload.</p>
-			</Step>
-			<Step tick title="Give it a key">
-				<p>The page you just opened makes a key and shows you where to put it in Cloudflare. The key is your server's password, so save it in your password manager.</p>
-				<p>Reload the page when you've added the key. It should say <b>Your Livewire server is ready</b>.</p>
-				<Shot slot="picture" name="key" width={420} alt="A new server's page: “Give your server a key”, with a key to copy and four steps for adding it in the Cloudflare dashboard." />
+				<p>When it's done, open your new server's address. It ends in <code>workers.dev</code>, and the page should say <b>Your Livewire server is ready</b>. If you see an error, wait a minute and reload.</p>
 			</Step>
 			<Step tick title="Install the plugin">
 				<p>Livewire isn't in Obsidian's plugin list yet, so another plugin called BRAT installs it.</p>
@@ -47,12 +42,13 @@ const INSTRUCTIONS = `My notes are Markdown files in the "notes" folder. Run "${
 				<Shot slot="picture" name="brat" width={420} alt="BRAT's window for adding a plugin, with Livewire's GitHub name filled in." />
 			</Step>
 			<Step tick title="Connect your first device">
-				<p>Open <b>Settings → Livewire</b> and press <b>No, this is my first</b>. Enter your server's address and key, then press <b>Start</b>. You're connected when it says <b>Your notes are up to date</b>.</p>
-				<Shot slot="picture" name="settings" width={560} alt="Livewire's settings, with the server's address and key filled in, above a Start button." />
+				<p>Open <b>Settings → Livewire</b> and press <b>No, this is my first</b>. Enter your server's address, press <b>Start</b>, then <b>Sync this vault</b>. You're connected when it says <b>Your notes are up to date</b>.</p>
+				<p>Do this soon after starting the server. The first device to connect gets in with only the address, and every other one needs a link from it.</p>
+				<Shot slot="picture" name="settings" width={560} alt="Livewire's settings, with the server's address filled in, above a Start button." />
 			</Step>
 			<Step tick title="Add your other devices">
 				<ol>
-					<li>In Obsidian on the new device, make a new, empty vault. Install <b>BRAT</b> and turn it on, as in step 3.</li>
+					<li>In Obsidian on the new device, make a new, empty vault. Install <b>BRAT</b> and turn it on, as in step 2.</li>
 					<li>On your first device, go to <b>Settings → Livewire</b>. For a phone or tablet, press <b>Show QR code</b> and scan it. For a computer, press <b>Show link</b> and open the link there.</li>
 					<li>On the page that opens, press <b>add Livewire</b>, then <b>Add plugin</b>.</li>
 					<li>Go back to the page and press <b>Open in Obsidian</b>, then <b>Sync this vault</b>.</li>
@@ -65,6 +61,7 @@ const INSTRUCTIONS = `My notes are Markdown files in the "notes" folder. Run "${
 			</Step>
 		</ol>
 		<p class="finished" role="status"></p>
+		<p><b>More than one vault?</b> In the one that already syncs, go to <b>Settings → Livewire</b> and press <b>Add another vault</b>. Then open the other vault, install Livewire there, press <b>Yes, connect to it</b> and paste the link.</p>
 	</section>
 
 	<section class="wide way" id="agent">
@@ -100,7 +97,7 @@ const INSTRUCTIONS = `My notes are Markdown files in the "notes" folder. Run "${
 	mark();
 
 	/** Remembers which steps are done, for someone who is moving between a laptop, a phone and three websites. */
-	const KEY = "steps-done";
+	const KEY = "setup-steps-done";
 	const boxes = [...document.querySelectorAll<HTMLInputElement>(".steps .done input")];
 	const finished = document.querySelector<HTMLElement>(".finished")!;
 	const show = () => (finished.textContent = boxes.every((box) => box.checked) ? "All connected. Open the same note on both devices and start typing." : "");

@@ -1,29 +1,39 @@
-import { Auth, MIN_KEY_LENGTH } from "./auth.ts";
+import { MIN_KEY_LENGTH } from "./auth.ts";
 import { homePage, pairPage } from "./pages.ts";
 import { API, REMOVED, SOCKET_PROTOCOL } from "./protocol.ts";
 import type { Call } from "./protocol.ts";
+import { serverAuth, theServer } from "./server.ts";
 import { deviceName } from "./vault.ts";
 
+export { Server } from "./server.ts";
 export { Vault } from "./vault.ts";
+
+const FIRST_IS_CONNECTED =
+	"The first device is already connected to this server. To add a new device, open Settings → Livewire on a connected device, then press Show QR code or Show link";
 
 const refuse = (error: string) => Response.json({ error }, { status: 401 });
 
 export default {
 	async fetch(request, env, ctx) {
 		const { pathname } = new URL(request.url);
-		const key = env.SERVER_KEY ?? "";
-		const hasKey = key.length >= MIN_KEY_LENGTH;
-		if (pathname === "/") return homePage(hasKey);
+		if (pathname === "/") return homePage(Boolean(env.SERVER_KEY));
 		if (pathname === "/pair") return pairPage();
-		if (!hasKey) return Response.json({ error: "This server has no key yet. Open its address in a browser to finish setting it up" }, { status: 503 });
+		if (env.SERVER_KEY && env.SERVER_KEY.length < MIN_KEY_LENGTH) {
+			return Response.json({ error: `The server's key is too short. In Cloudflare, make SERVER_KEY at least ${MIN_KEY_LENGTH} characters` }, { status: 503 });
+		}
 
-		const auth = new Auth(key);
+		const auth = await serverAuth(env, ctx.exports);
 		if (pathname === API && request.method === "POST") {
 			const { code, device } = await readJson(request);
-			if (!(await auth.isKey(code))) return refuse("That is not this server's key");
-			const vault = crypto.randomUUID();
-			const id = await ctx.exports.Vault.getByName(vault).addDevice(deviceName(device));
-			return Response.json({ vault, token: await auth.deviceToken(vault, id) });
+			if (env.SERVER_KEY) {
+				if (!(await auth.isKey(code))) return refuse("That is not this server's key");
+				const vault = crypto.randomUUID();
+				const id = await ctx.exports.Vault.getByName(vault).addDevice(deviceName(device));
+				return Response.json({ vault, token: await auth.deviceToken(vault, id) });
+			}
+			const first = await theServer(ctx.exports).startFirst(deviceName(device));
+			if (!first) return Response.json({ error: FIRST_IS_CONNECTED }, { status: 409 });
+			return Response.json({ vault: first.vault, token: await auth.deviceToken(first.vault, first.id) });
 		}
 
 		const [vault, action, ...rest] = pathname.slice(API.length + 1).split("/");

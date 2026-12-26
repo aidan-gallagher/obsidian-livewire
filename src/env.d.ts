@@ -1,6 +1,6 @@
 declare namespace Cloudflare {
 	interface Env {
-		/** Needed to start a vault, and signs invitations and device tokens. Changing it disconnects every device. Missing until a new server's owner adds it. */
+		/** Optional: takes the place of the key the server makes for itself, and is then needed to start a vault without an invitation. Adding or changing it disconnects every device. */
 		SERVER_KEY?: string;
 	}
 }

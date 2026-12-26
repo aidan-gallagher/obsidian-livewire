@@ -6,7 +6,7 @@ import { API } from "../src/protocol.ts";
 import type { Connection, Device as DeviceSummary } from "../src/protocol.ts";
 import { Device, until } from "./device.ts";
 import { SERVER_KEY } from "./server.ts";
-import { call, invite, newVault, post } from "./vault.ts";
+import { call, invite, newVault, paths, post } from "./vault.ts";
 
 const list = { type: "list", request: undefined } as const;
 const devices = async (connection: Connection) =>
@@ -19,6 +19,27 @@ describe("starting a vault", () => {
 			await expect(createVault(post, server, wrong, "Laptop")).rejects.toThrow("not this server's key");
 		}
 		expect(await createVault(post, server, SERVER_KEY, "Laptop")).toHaveProperty("token");
+	});
+});
+
+describe("another vault", () => {
+	it("starts through a link, and is separate from the first", async () => {
+		const personal = await newVault();
+		const { reply } = await call(personal, { type: "inviteVault", request: undefined });
+		const { vault, code } = (reply as { result: { vault: string; code: string } }).result;
+		const invitation = readInvitation(invitationLink({ server: personal.server, vault, code, isNew: true }))!;
+		expect(invitation.isNew).toBe(true);
+		const work = await joinVault(post, invitation, "Laptop");
+		expect(work.vault).not.toBe(personal.vault);
+		await expect(joinVault(post, invitation, "Thief")).rejects.toThrow("already used or has expired");
+
+		const [one, two] = [new Device(personal, { "personal.md": "p" }), new Device(work, { "work.md": "w" })];
+		await one.online();
+		await two.online();
+		expect(await paths(personal)).toEqual(["personal.md"]);
+		expect(await paths(work)).toEqual(["work.md"]);
+		expect((await call({ ...personal, token: work.token }, list)).status).toBe(401);
+		expect((await call({ ...work, token: personal.token }, list)).status).toBe(401);
 	});
 });
 

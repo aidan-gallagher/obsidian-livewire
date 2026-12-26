@@ -2,9 +2,9 @@ import { DurableObject } from "cloudflare:workers";
 import { fromBase64, toBase64 } from "lib0/buffer";
 import * as Y from "yjs";
 
-import { Auth } from "./auth.ts";
 import { isSyncable, REMOVED, SOCKET_PROTOCOL, withSuffix } from "./protocol.ts";
 import type { Call, CallReply, ClientMessage, Device, NoteSummary, ServerMessage, SyncReply, SyncRequest } from "./protocol.ts";
+import { serverAuth } from "./server.ts";
 
 const COMPACT_EVERY = 100;
 const SEEN_EVERY_MS = 60_000;
@@ -15,11 +15,8 @@ type NoteRow = { id: string; path: string; version: number; deleted: number };
 
 /** One vault: its notes and the devices that may open it. Callers have to check a device's token first. */
 export class Vault extends DurableObject<Cloudflare.Env> {
-	private readonly auth: Auth;
-
 	constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
 		super(ctx, env);
-		this.auth = new Auth(env.SERVER_KEY ?? "");
 		ctx.storage.sql.exec(`
 			CREATE TABLE IF NOT EXISTS notes (
 				id TEXT PRIMARY KEY, path TEXT NOT NULL, version INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, state BLOB
@@ -37,6 +34,11 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 		const now = Date.now();
 		this.ctx.storage.sql.exec("INSERT INTO devices VALUES (?, ?, ?, ?)", id, name, now, now);
 		return id;
+	}
+
+	/** Removes a device that has never connected. Returns false if it has. */
+	removeUnused(id: string): boolean {
+		return this.ctx.storage.sql.exec("DELETE FROM devices WHERE id = ? AND seen = added", id).rowsWritten > 0;
 	}
 
 	/** Adds a device by invitation. Returns undefined if the invitation was used before. */
@@ -83,7 +85,12 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 				case "sync":
 					return { result: this.sync(call.request, sender) };
 				case "invite":
-					return { result: await this.auth.invite(this.ctx.id.name!) };
+					return { result: await this.invite(this.ctx.id.name!) };
+				case "inviteVault": {
+					// The vault starts to exist when a device joins it.
+					const vault = crypto.randomUUID();
+					return { result: { vault, code: await this.invite(vault) } };
+				}
 				case "devices":
 					return { result: this.devices() };
 				case "removeDevice":
@@ -98,6 +105,10 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 		} catch (error) {
 			return { error: String(error) };
 		}
+	}
+
+	private async invite(vault: string): Promise<string> {
+		return await (await serverAuth(this.env, this.ctx.exports)).invite(vault);
 	}
 
 	/** Notes that a device is in use. Returns false if it was removed. */

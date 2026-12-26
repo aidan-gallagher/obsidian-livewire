@@ -9,7 +9,7 @@ trap 'echo $? > /tmp/e2e.exit' EXIT
 # ---------------------------------------------------------------------------- #
 pkill -x obsidian
 pkill -x node
-rm -rf /tmp/e2e-* .wrangler e2e/screenshots
+rm -rf /tmp/e2e-* .cloudflare/state e2e/screenshots
 
 # ---------------------------------------------------------------------------- #
 #                                     run                                      #

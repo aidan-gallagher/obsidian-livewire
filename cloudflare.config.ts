@@ -8,10 +8,11 @@ export default defineConfig(({ mode }) => ({
 		compatibilityDate: "2026-11-10",
 		entrypoint,
 		env: {
-			// Left out of real deploys: a new server could not be deployed at all before it has this key.
+			// Left out of real deploys: a server without this key could not be deployed.
 			SERVER_KEY: mode !== "production" && bindings.secret(),
 		},
 		exports: {
+			Server: exports.durableObject({ storage: "sqlite" }),
 			Vault: exports.durableObject({ storage: "sqlite" }),
 		},
 	},

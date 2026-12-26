@@ -1,5 +1,3 @@
-import { MIN_KEY_LENGTH } from "./auth.ts";
-
 const page = (title: string, body: string, heading = title) => `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -27,36 +25,16 @@ const COPY = `
 		};
 	}`;
 
-/** The key is made in the browser, so it goes nowhere until its owner saves it. */
-const NEW_SERVER = page(
-	"Give your server a key",
-	`<p>Your Livewire server is running, but nobody can use it until it has a key. This is a new one:</p>
-<p><code id="key"></code> <button>Copy</button></p>
-<ol>
-	<li>Save the key in your password manager. You need it again to connect your first device.</li>
-	<li>In the <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noopener">Cloudflare dashboard</a>, open this Worker, then <b>Settings → Variables and Secrets → Add</b>.</li>
-	<li>Choose the type <b>Secret</b>, enter <code>SERVER_KEY</code> <button>Copy</button> as the name, and paste the key as the value.</li>
-	<li>Press <b>Deploy</b>, then reload this page.</li>
-</ol>
-<small>A key you make up yourself needs at least ${MIN_KEY_LENGTH} characters. Anyone who has the key can open every vault on this server.</small>
-<script>
-	const bytes = crypto.getRandomValues(new Uint8Array(32));
-	document.getElementById("key").textContent = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");${COPY}
-</script>`,
-);
-
-const READY = page(
-	"Your Livewire server is ready",
-	`<p>To connect your first device, open <b>Settings → Livewire</b> in Obsidian, press <b>No, this is my first</b> and fill in:</p>
-<ul>
-	<li><b>Server address:</b> <code id="server"></code> <button>Copy</button></li>
-	<li><b>Key:</b> the one you saved</li>
-</ul>
-<p>Press <b>Start</b>. To add another device after that, press <b>Show QR code</b> or <b>Show link</b> on the first one.</p>
+const ready = (hasKey: boolean) =>
+	page(
+		"Your Livewire server is ready",
+		`<p>To connect your first device, open <b>Settings → Livewire</b> in Obsidian, press <b>No, this is my first</b> and enter this server's address:</p>
+<p><code id="server"></code> <button>Copy</button></p>
+<p>Then press <b>Start</b>.${hasKey ? " It asks for the key you gave this server." : ""} To add another device after that, press <b>Show QR code</b> or <b>Show link</b> on the first one.</p>
 <script>
 	document.getElementById("server").textContent = location.origin;${COPY}
 </script>`,
-);
+	);
 
 /** What a QR code opens. The code is in the part of the address after #, which browsers never send to the server. */
 const PAIR = page(
@@ -77,10 +55,15 @@ const PAIR = page(
 	const link = document.getElementById("open");
 	const given = new URLSearchParams(location.hash.slice(1));
 	if (given.get("from")) document.getElementById("from").textContent = given.get("from");
-	if (given.get("name")) document.querySelector("h1").textContent = "Sync “" + given.get("name") + "” on this device";
+	if (given.has("new")) {
+		document.querySelector("h1").textContent = "Sync another vault";
+		document.querySelector("p").textContent = "Its notes will be copied to your server, separately from your other vaults.";
+		document.querySelector(".small li:last-child").textContent = "Keep it private, as it gives access to your server";
+	} else if (given.get("name")) document.querySelector("h1").textContent = "Sync “" + given.get("name") + "” on this device";
 	if (given.get("vault") && given.get("code")) {
 		// Not called "vault", because Obsidian would look for a vault with that name on the phone.
 		const query = new URLSearchParams({ server: location.origin, id: given.get("vault"), code: given.get("code") });
+		if (given.has("new")) query.set("new", "1");
 		link.href = "obsidian://livewire?" + query;
 	} else {
 		link.replaceWith("This link is not complete. Scan the QR code again, or copy the whole link.");
@@ -99,5 +82,5 @@ function html(body: string): Response {
 	});
 }
 
-export const homePage = (hasKey: boolean) => html(hasKey ? READY : NEW_SERVER);
+export const homePage = (hasKey: boolean) => html(ready(hasKey));
 export const pairPage = () => html(PAIR);

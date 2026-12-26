@@ -55,6 +55,8 @@ export interface Calls {
 	sync: { request: SyncRequest; result: SyncReply };
 	/** Makes a code that lets one more device join, once, within ten minutes. */
 	invite: { request: undefined; result: string };
+	/** The same, for the first device of a new, empty vault on this server. */
+	inviteVault: { request: undefined; result: { vault: string; code: string } };
 	devices: { request: undefined; result: Device[] };
 	removeDevice: { request: string; result: null };
 	/** Renames the device that asks. */

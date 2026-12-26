@@ -8,33 +8,45 @@ export interface Invitation {
 	server: string;
 	vault: string;
 	code: string;
+	/** Whether this is for a new, empty vault. Like `about` below, only for show. */
+	isNew?: boolean;
+}
+
+/** The server's answer when it does not let a device in. */
+export class Refusal extends Error {
+	readonly status: number;
+
+	constructor(status: number, message: string) {
+		super(message);
+		this.status = status;
+	}
 }
 
 /** `about` tells whoever opens the link what it is for. Anyone could change it, so it is only for show. */
-export function invitationLink({ server, vault, code }: Invitation, about?: { from: string; name: string }): string {
+export function invitationLink({ server, vault, code, isNew }: Invitation, about?: { from: string; name: string }): string {
 	// Long names would make the QR code too fine to scan.
 	const shown = about && { from: about.from.slice(0, 40), name: about.name.slice(0, 40) };
-	return `${server}/pair#${new URLSearchParams({ ...shown, vault, code })}`;
+	return `${server}/pair#${new URLSearchParams({ ...shown, ...(isNew && { new: "1" }), vault, code })}`;
 }
 
 export function readInvitation(link: string): Invitation | undefined {
 	if (!URL.canParse(link)) return undefined;
 	const url = new URL(link);
 	const given = new URLSearchParams(url.hash.slice(1));
-	return checkInvitation({ server: url.origin, vault: given.get("vault") ?? "", code: given.get("code") ?? "" });
+	return checkInvitation({ server: url.origin, vault: given.get("vault") ?? "", code: given.get("code") ?? "", isNew: given.has("new") });
 }
 
-export function checkInvitation({ server, vault, code }: Partial<Invitation>): Invitation | undefined {
+export function checkInvitation({ server, vault, code, isNew = false }: Partial<Invitation>): Invitation | undefined {
 	if (!server || !vault || !code || !URL.canParse(server)) return undefined;
-	return { server: cleanServer(server), vault, code };
+	return { server: cleanServer(server), vault, code, isNew };
 }
 
 export async function joinVault(post: Post, { server, vault, code }: Invitation, device: string): Promise<Connection> {
 	return await connect(post, server, `${API}/${encodeURIComponent(vault)}/join`, { code, device });
 }
 
-/** Makes a new, empty vault on the server, with this as its first device. */
-export async function createVault(post: Post, server: string, key: string, device: string): Promise<Connection> {
+/** Makes a new, empty vault on the server, with this as its first device. Only a server that was given a key asks for it. */
+export async function createVault(post: Post, server: string, key: string | undefined, device: string): Promise<Connection> {
 	return await connect(post, cleanServer(server), API, { code: key, device });
 }
 
@@ -51,7 +63,7 @@ export function deviceId(token: string): string {
 async function connect(post: Post, server: string, path: string, body: unknown): Promise<Connection> {
 	const { status, text } = await post(server + path, body);
 	const { vault, token, error } = readReply(text);
-	if (!vault || !token) throw new Error(error ?? `The server replied ${status}`);
+	if (!vault || !token) throw new Refusal(status, error ?? `The server replied ${status}`);
 	return { server, vault, token };
 }
 
@@ -65,7 +77,7 @@ function readReply(text: string): { vault?: string; token?: string; error?: stri
 }
 
 /** Tokens and notes must not cross the internet unencrypted. */
-function cleanServer(server: string): string {
+export function cleanServer(server: string): string {
 	const url = new URL(server);
 	const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
 	if (url.protocol !== "https:" && !(local && url.protocol === "http:")) throw new Error("The server's address has to start with https://");

@@ -1,3 +1,4 @@
+import { cloudflare } from "@cloudflare/vite-plugin";
 import { createServer } from "vite";
 import type { TestProject } from "vitest/node";
 
@@ -9,11 +10,22 @@ declare module "vitest" {
 	}
 }
 
-/** Runs the real Worker locally, so tests go through the same HTTP and WebSocket paths as real devices. */
-export default async function setup(project: TestProject): Promise<() => Promise<void>> {
-	Object.assign(process.env, { SERVER_KEY, CLOUDFLARE_INCLUDE_PROCESS_ENV: "true" });
-	const server = await createServer({ configFile: "vite.config.ts", server: { host: "127.0.0.1", port: 8798 }, logLevel: "warn" });
+/** Runs the real Worker locally, so tests go through the same HTTP and WebSocket paths as real devices. It starts out empty. */
+export async function startServer(key: string): Promise<{ origin: string; close: () => Promise<void> }> {
+	Object.assign(process.env, { SERVER_KEY: key, CLOUDFLARE_INCLUDE_PROCESS_ENV: "true" });
+	const server = await createServer({
+		configFile: false,
+		plugins: [cloudflare({ persistState: false })],
+		server: { host: "127.0.0.1", port: 8798 },
+		logLevel: "warn",
+	});
 	await server.listen();
-	project.provide("server", new URL(server.resolvedUrls!.local[0]!).origin);
-	return () => server.close();
+	return { origin: new URL(server.resolvedUrls!.local[0]!).origin, close: () => server.close() };
+}
+
+/** Most tests share a server that was given a key, because that one lets every test start a vault of its own. */
+export default async function setup(project: TestProject): Promise<() => Promise<void>> {
+	const { origin, close } = await startServer(SERVER_KEY);
+	project.provide("server", origin);
+	return close;
 }
