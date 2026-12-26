@@ -49,6 +49,12 @@ export class SettingsTab extends PluginSettingTab {
 		else this.showQuestion();
 	}
 
+	/** Saves typing the server's address. Call when this screen is open. */
+	offer(server: string): void {
+		if (this.plugin.settings.connection) new Notice("This vault is already connected. To sync another one too, press Add another vault.");
+		else this.showStart(server);
+	}
+
 	override hide(): void {
 		this.clear();
 		super.hide();
@@ -107,16 +113,15 @@ export class SettingsTab extends PluginSettingTab {
 			);
 	}
 
-	private showStart(): void {
+	private showStart(server = ""): void {
 		const { containerEl, plugin } = this;
 		this.showHeading("Connect to your server");
 		const intro = containerEl.createEl("p", { text: "Livewire syncs through a server of your own, on Cloudflare. If you don't have one yet, the " });
 		intro.createEl("a", { text: "setup guide", href: SETUP_GUIDE });
 		intro.appendText(" shows how to start one.");
-		let server = "";
 		let key: string | undefined;
 		const fields = this.addGroup();
-		new Setting(fields).setName("Server address").addText((text) => text.setPlaceholder("https://…").onChange((value) => (server = value.trim())));
+		new Setting(fields).setName("Server address").addText((text) => text.setPlaceholder("https://…").setValue(server).onChange((value) => (server = value.trim())));
 		const keyField = new Setting(fields)
 			.setName("Key")
 			.setDesc("You gave this server a key. Enter it here, then press Start again.")
@@ -144,8 +149,9 @@ export class SettingsTab extends PluginSettingTab {
 				.setCta()
 				.onClick(() =>
 					attempt(button.buttonEl, async () => {
-						cleanServer(server);
-						ask(plugin, `Sync “${plugin.app.vault.getName()}”?`, await describeUpload(plugin, "your server"), "Sync this vault", create);
+						// Named, because any web page can open Obsidian with an address filled in.
+						const { host } = new URL(cleanServer(server));
+						ask(plugin, `Sync “${plugin.app.vault.getName()}”?`, await describeUpload(plugin, host), "Sync this vault", create);
 					}),
 				),
 		);

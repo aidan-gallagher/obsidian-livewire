@@ -53,6 +53,11 @@ export default class Livewire extends Plugin {
 		this.setStatus(this.status);
 		this.addSettingTab(this.settingsTab);
 		this.registerObsidianProtocolHandler("livewire", ({ server, id, code, new: isNew }) => {
+			// From the server's own page, which knows its address.
+			if (server && !id && !code) {
+				this.openSettings();
+				return this.settingsTab.offer(server);
+			}
 			const invitation = checkInvitation({ server, vault: id, code, isNew: isNew !== undefined });
 			if (!invitation) new Notice("This pairing link is not complete. Scan the QR code again, or copy the whole link.");
 			// Any web page can open such a link, and joining a stranger's vault would send them every note.

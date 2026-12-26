@@ -25,14 +25,25 @@ const COPY = `
 		};
 	}`;
 
+const GET_PLUGIN = `<li>If you don't have the <b>Livewire</b> plugin, install <b>BRAT</b> from Community plugins, then <a href="obsidian://brat?plugin=aidan-gallagher/obsidian-livewire">add Livewire</a>.</li>`;
+
 const ready = (hasKey: boolean) =>
 	page(
 		"Your Livewire server is ready",
-		`<p>To connect your first device, open <b>Settings → Livewire</b> in Obsidian, press <b>No, this is my first</b> and enter this server's address:</p>
-<p><code id="server"></code> <button>Copy</button></p>
-<p>Then press <b>Start</b>.${hasKey ? " It asks for the key you gave this server." : ""} To add another device after that, press <b>Show QR code</b> or <b>Show link</b> on the first one.</p>
+		`<p>To connect your first device:</p>
+<ol>
+	<li>In Obsidian, open the vault you want to sync.</li>
+	${GET_PLUGIN}
+	<li>Press the button, then press <b>Start</b> in Obsidian.${hasKey ? " It asks for the key you gave this server." : ""}</li>
+</ol>
+<a class="button" id="open">Open in Obsidian</a>
+<ul class="small">
+	<li>If the button does nothing, open <b>Settings → Livewire</b> in Obsidian, press <b>No, this is my first</b> and enter this address: <code id="server"></code> <button>Copy</button></li>
+	<li>To add another device after that, press <b>Show QR code</b> or <b>Show link</b> on the first one</li>
+</ul>
 <script>
-	document.getElementById("server").textContent = location.origin;${COPY}
+	document.getElementById("server").textContent = location.origin;
+	document.getElementById("open").href = "obsidian://livewire?" + new URLSearchParams({ server: location.origin });${COPY}
 </script>`,
 	);
 
@@ -43,7 +54,7 @@ const PAIR = page(
 	`<p>Your notes from <b id="from">another device</b> will show up here, and stay in sync.</p>
 <ol>
 	<li>In Obsidian, open the vault you want to sync. It can be a new, empty one.</li>
-	<li>If you don't have the <b>Livewire</b> plugin, install <b>BRAT</b> from Community plugins, then <a href="obsidian://brat?plugin=aidan-gallagher/obsidian-livewire">add Livewire</a>.</li>
+	${GET_PLUGIN}
 	<li>Press the button. Obsidian asks before anything is synced.</li>
 </ol>
 <a class="button" id="open">Open in Obsidian</a>

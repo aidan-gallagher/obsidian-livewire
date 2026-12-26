@@ -82,12 +82,16 @@ await Promise.all(apps.map((app) => app.start()));
 
 await check("starting a vault, then pairing by QR code, works through the screens", async () => {
 	for (const app of apps) await app.enable();
-	await laptop.openSettings();
-	await laptop.press("No, this is my first");
-	await laptop.fill("Server address", SERVER);
+	browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"] });
+	const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+	await page.goto(SERVER);
+	await page.screenshot({ path: `${shots}/server-page.png` });
+	const serverLink = (await page.getByRole("link", { name: "Open in Obsidian" }).getAttribute("href"))!;
+	await laptop.openLink(serverLink);
+	assert.equal(await (await laptop.setting("Server address")).locator("input").inputValue(), SERVER);
 	const start = async () => {
 		await laptop.press("Start");
-		const question = await laptop.see(`The ${Object.keys(notes).length} notes in this vault will be uploaded to your server.`);
+		const question = await laptop.see(`The ${Object.keys(notes).length} notes in this vault will be uploaded to ${new URL(SERVER).host}.`);
 		await question.page().screenshot({ path: `${shots}/start-laptop.png` });
 		await laptop.press("Sync this vault");
 	};
@@ -102,6 +106,8 @@ await check("starting a vault, then pairing by QR code, works through the screen
 	}
 	await laptop.setting("Your notes are up to date");
 	await laptop.see("Add another device to see your notes there too");
+	await laptop.openLink(serverLink);
+	await laptop.see("This vault is already connected");
 
 	// Read off the screen, like a phone's camera does.
 	await laptop.press("Show QR code");
@@ -110,8 +116,6 @@ await check("starting a vault, then pairing by QR code, works through the screen
 	const link = (await run("zbarimg", ["--quiet", "--raw", `${shots}/qr-laptop.png`])).stdout.trim();
 
 	// The page the phone's browser shows, and the button on it.
-	browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"] });
-	const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 	await page.goto(link);
 	await page.screenshot({ path: `${shots}/pair-page.png` });
 	assert.equal(await page.locator("h1").textContent(), "Sync “vault” on this device");

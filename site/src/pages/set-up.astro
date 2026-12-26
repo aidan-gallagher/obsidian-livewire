@@ -33,7 +33,8 @@ const INSTRUCTIONS = `My notes are Markdown files in the "notes" folder. Run "${
 			<Step tick title="Start your server">
 				<p>Press the button and sign in. Keep the settings it suggests. Cloudflare copies Livewire into your GitHub account and puts it online.</p>
 				<p><a class="button" href={`https://deploy.workers.cloudflare.com/?url=https://github.com/${REPO}`} target="_blank" rel="noopener">Deploy to Cloudflare</a></p>
-				<p>When it's done, open your new server's address. It ends in <code>workers.dev</code>, and the page should say <b>Your Livewire server is ready</b>. If you see an error, wait a minute and reload.</p>
+				<p>When it's done, open your new server's address. It ends in <code>workers.dev</code>, and the page should say <b>Your Livewire server is ready</b>. If you see an error, wait a minute and reload. Keep the page open, because you need it again in step 4.</p>
+				<p class="aside">To find the address again, open your server in the <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noopener">Cloudflare dashboard</a>, then go to <b>Settings → Domains &amp; Routes</b>.</p>
 				<p class="aside">No GitHub account? <a href="/using-it#start-a-server-from-a-terminal">Start it from a terminal</a> instead.</p>
 			</Step>
 			<Step tick title="Install the plugin">
@@ -48,8 +49,9 @@ const INSTRUCTIONS = `My notes are Markdown files in the "notes" folder. Run "${
 				<Shot slot="picture" name="brat" width={420} alt="BRAT's window for adding a plugin, with Livewire's GitHub name filled in." />
 			</Step>
 			<Step tick title="Connect your first device">
-				<p>Open <b>Settings → Livewire</b> and press <b>No, this is my first</b>. Enter your server's address, press <b>Start</b>, then <b>Sync this vault</b>. You're connected when it says <b>Your notes are up to date</b>.</p>
+				<p>Go back to your server's page and press <b>Open in Obsidian</b>. Livewire's settings open with the address filled in. Press <b>Start</b>, then <b>Sync this vault</b>. You're connected when it says <b>Your notes are up to date</b>.</p>
 				<p>Do this soon after starting the server. The first device to connect gets in with only the address, and every other one needs a link from it.</p>
+				<p class="aside">If the button does nothing, open <b>Settings → Livewire</b> in Obsidian, press <b>No, this is my first</b> and enter the address yourself.</p>
 				<Shot slot="picture" name="settings" width={560} alt="Livewire's settings, with the server's address filled in, above a Start button." />
 			</Step>
 			<Step tick title="Add your other devices">
