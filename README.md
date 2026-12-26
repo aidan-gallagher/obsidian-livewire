@@ -14,6 +14,6 @@
 
 Livewire is an early version, without version history or end-to-end encryption. Try it on test notes first, and keep a backup.
 
-<a name="update-your-server"></a>Already using it? See how to [update your server](https://obsidian-livewire-site.aidangallagher.workers.dev/using-it#update-your-server), [leave files out](https://obsidian-livewire-site.aidangallagher.workers.dev/using-it#leave-files-out) and [more](https://obsidian-livewire-site.aidangallagher.workers.dev/using-it). To work on the code, see [CONTRIBUTING.md](CONTRIBUTING.md).
+<a name="update-your-server"></a>Already using it? See how to [update your server](CONTRIBUTING.md#update-your-server). To work on the code, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 [MIT licence](LICENSE), with [the licences of the libraries it uses](THIRD-PARTY-LICENCES.txt). Livewire is an independent project, not made or endorsed by Obsidian, Cloudflare or Google.

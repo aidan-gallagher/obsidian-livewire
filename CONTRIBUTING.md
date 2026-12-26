@@ -47,3 +47,24 @@ E2E_SERVER=https://obsidian-livewire-e2e.<your subdomain>.workers.dev E2E_KEY=$k
 - **Server:** `npm run deploy`. Each push to `main` also deploys it, if the tests pass.
 - **Website:** `npm install` and `npm run deploy` in `site/`, or `npm run dev` to see changes as you make them. It's built with [Astro](https://astro.build). Each push to `main` that changes `site/` also deploys it.
 - **Plugin:** raise `version` in `manifest.json`, commit, push, and run `scripts/release-plugin.sh`. BRAT then updates it on each device.
+
+## Update your server
+
+BRAT updates the plugin by itself, but not the server. An update keeps your notes and connected devices.
+
+If your server is from before Livewire synced pictures, [turn on R2](https://dash.cloudflare.com/?to=/:account/r2/overview) first. Until you do, the update fails and the old version keeps running.
+
+**If you started the server with the button,** Cloudflare put a separate copy of the code in your GitHub account. In a clone of that copy, replace its code with the latest. This discards any changes of your own. Cloudflare then puts it online. You need the first line only the first time:
+
+```bash
+git remote add upstream https://github.com/aidan-gallagher/obsidian-livewire
+git fetch upstream
+git reset --hard upstream/main
+git push --force
+```
+
+**If you started the server from a terminal,** run this in the folder you cloned:
+
+```bash
+git pull && npm install && npm run deploy
+```

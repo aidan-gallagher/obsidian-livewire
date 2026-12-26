@@ -272,9 +272,7 @@ article > .trip { max-width: none; }
 	.server .between { display: block; height: auto; margin: 1.75rem 0; }
 	.server .device.phone { width: 100%; }
 	.server .note { height: 18rem; }
-	.top nav { flex-wrap: wrap; gap: .2rem .9rem; font-size: 1rem; }
-	/* The name next to it goes to the same page. */
-	.top nav a[href="/"] { display: none; }
+	.top nav { flex-wrap: wrap; gap: .2rem 1.1rem; }
 	.finished { margin-left: 3.6rem; }
 	.log { height: 17rem; }
 	.log ol { height: 13.5rem; overflow: hidden; display: flex; flex-direction: column; justify-content: end; }
