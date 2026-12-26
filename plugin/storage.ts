@@ -1,7 +1,9 @@
-import type { App } from "obsidian";
+import type { App, DataAdapter } from "obsidian";
 
 import type { Files, Store } from "../client/engine.ts";
+import { IgnoreRules } from "../client/ignore.ts";
 import type { NoteRecord } from "../client/note.ts";
+import { IGNORE_FILE } from "../src/protocol.ts";
 import type { Connection } from "../src/protocol.ts";
 
 const NOTES = "notes";
@@ -9,7 +11,40 @@ const NOTES = "notes";
 const SUMMARY = "summary";
 const SETTINGS = "settings";
 
-export function vaultFiles({ vault, fileManager }: App): Files {
+export function vaultFiles(app: App): Files {
+	return withIgnoreFile(noteFiles(app), app.vault.adapter);
+}
+
+/** How many notes in this vault the ignore file lets through. */
+export async function countSyncedNotes(app: App): Promise<number> {
+	const files = vaultFiles(app);
+	const rules = new IgnoreRules();
+	rules.update((await files.read(IGNORE_FILE)) ?? "");
+	return app.vault.getMarkdownFiles().filter(({ path }) => !rules.cover(path)).length;
+}
+
+/** Obsidian leaves hidden files out of everything but its access to the disk. */
+function withIgnoreFile(notes: Files, disk: DataAdapter): Files {
+	const exists = () => disk.exists(IGNORE_FILE);
+	const read = async () => ((await exists()) ? await disk.read(IGNORE_FILE) : null);
+	return {
+		list: async () => [...(await notes.list()), ...((await exists()) ? [IGNORE_FILE] : [])],
+		read: (path) => (path === IGNORE_FILE ? read() : notes.read(path)),
+		async write(path, text, expected) {
+			if (path !== IGNORE_FILE) return await notes.write(path, text, expected);
+			if ((await read()) !== expected) return false;
+			await disk.write(path, text);
+			return true;
+		},
+		rename: (from, to) => (from === IGNORE_FILE || to === IGNORE_FILE ? disk.rename(from, to) : notes.rename(from, to)),
+		async trash(path) {
+			if (path !== IGNORE_FILE) await notes.trash(path);
+			else if (!(await disk.trashSystem(path))) await disk.trashLocal(path);
+		},
+	};
+}
+
+function noteFiles({ vault, fileManager }: App): Files {
 	let last: Promise<unknown> = Promise.resolve();
 	/** Changes to folders run one at a time, so a folder is never removed while another note is being put in it. */
 	const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
@@ -39,7 +74,14 @@ export function vaultFiles({ vault, fileManager }: App): Files {
 		list: async () => vault.getMarkdownFiles().map((file) => file.path),
 		async read(path) {
 			const file = vault.getFileByPath(path);
-			return file && (await vault.read(file));
+			if (!file) return null;
+			try {
+				return await vault.read(file);
+			} catch (error) {
+				// Obsidian learns a moment late that another program deleted a file.
+				if (await vault.adapter.exists(path)) throw error;
+				return null;
+			}
 		},
 		async write(path, text, expected) {
 			const file = vault.getFileByPath(path);

@@ -48,6 +48,21 @@ If you started the server from a terminal, run `git pull && npm install && npm r
 
 One server can hold several vaults, and a device in one can't read the others. In a vault that already syncs, go to **Settings → Livewire** and press **Add another vault**. Then open the other vault, install Livewire there, press **Yes, connect to it** and paste the link.
 
+### Keep notes out of the sync
+
+Put a file named `.livewireignore` in the top folder of your vault, and list what shouldn't sync. It works like [`.gitignore`](https://git-scm.com/docs/gitignore#_pattern_format), except that upper and lower case count as the same:
+
+```gitignore
+private/
+*.draft.md
+```
+
+The file itself syncs, so one is enough for all your devices. Obsidian doesn't show files that start with a dot, so make it in another program.
+
+- Ignoring a note deletes nothing. The server and your other devices keep the copy they already have.
+- Moving a note into an ignored folder removes it from your other devices, and the server erases it after 30 days.
+- Update [your server](#update-your-server) and the plugin on every device first. Older versions don't know the file, and keep syncing everything.
+
 ## Sync a folder without Obsidian
 
 The `livewire` command syncs a plain folder once and exits, for a server or an AI agent. In **Settings → Livewire** in Obsidian, press **Show link** and copy it, then:

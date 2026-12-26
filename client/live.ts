@@ -1,5 +1,5 @@
 import { API, REMOVED, SOCKET_PROTOCOL } from "../src/protocol.ts";
-import type { Call, Calls, ClientMessage, Connection, NoteSummary, ServerMessage, SyncReply, SyncRequest } from "../src/protocol.ts";
+import type { Call, Calls, ClientMessage, Connection, Feature, NoteSummary, ServerMessage, SyncReply, SyncRequest } from "../src/protocol.ts";
 import type { Remote } from "./engine.ts";
 
 export interface LiveHandlers {
@@ -8,6 +8,8 @@ export interface LiveHandlers {
 	/** The server no longer accepts this device. The connection is not tried again. */
 	onRemoved(): void;
 	onUpdate(note: string, version: number, update: string | null): void;
+	/** Another device changed the ignore file. */
+	onIgnoreFile(): void;
 	onCursor(note: string, update: string): void;
 }
 
@@ -89,7 +91,11 @@ export class LiveRemote implements Remote {
 	}
 
 	list(): Promise<NoteSummary[]> {
-		return this.call("list", undefined);
+		return this.call("list", { ignoreFile: true });
+	}
+
+	features(): Promise<Feature[]> {
+		return this.call("features", undefined);
 	}
 
 	sync(request: SyncRequest): Promise<SyncReply> {
@@ -134,6 +140,8 @@ export class LiveRemote implements Remote {
 	private receive(message: ServerMessage): void {
 		if (message.type === "update") {
 			this.handlers.onUpdate(message.note, message.version, message.update);
+		} else if (message.type === "ignoreFile") {
+			this.handlers.onIgnoreFile();
 		} else if (message.type === "cursor") {
 			this.handlers.onCursor(message.note, message.update);
 		} else if ("error" in message.reply) {

@@ -22,7 +22,7 @@ beforeEach(() => {
 	sockets = [];
 	vi.useFakeTimers();
 	vi.stubGlobal("WebSocket", FakeSocket);
-	const handlers = { onConnected() {}, onDisconnected() {}, onRemoved() {}, onUpdate() {}, onCursor() {} };
+	const handlers = { onConnected() {}, onDisconnected() {}, onRemoved() {}, onUpdate() {}, onIgnoreFile() {}, onCursor() {} };
 	live = new LiveRemote({ server: "https://example.com", vault: "vault", token: "token" }, handlers);
 	live.connect();
 });

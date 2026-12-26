@@ -2,8 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import { fromBase64, toBase64 } from "lib0/buffer";
 import * as Y from "yjs";
 
-import { isSyncable, REMOVED, SOCKET_PROTOCOL, withSuffix } from "./protocol.ts";
-import type { Call, CallReply, ClientMessage, Device, NoteSummary, ServerMessage, SyncReply, SyncRequest } from "./protocol.ts";
+import { IGNORE_FILE, isSyncable, REMOVED, SOCKET_PROTOCOL, UNKNOWN_CALL, withSuffix } from "./protocol.ts";
+import type { Call, CallReply, ClientMessage, Device, Feature, NoteSummary, ServerMessage, SyncReply, SyncRequest } from "./protocol.ts";
 import { serverAuth } from "./server.ts";
 
 const COMPACT_EVERY = 100;
@@ -12,6 +12,8 @@ const ERASE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 const SEEN_EVERY_MS = 60_000;
 /** Devices ping every 20 seconds. One that lost its network without saying so goes quiet, but its socket can stay open for minutes. */
 const ONLINE_MS = 45_000;
+
+const FEATURES: Feature[] = ["ignoreFile"];
 
 /** `deleted` is when that happened, 0 for a note that exists, or 1 from before the time was kept. An erased note has no path. */
 type NoteRow = { id: string; path: string; version: number; deleted: number };
@@ -84,7 +86,9 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 		try {
 			switch (call.type) {
 				case "list":
-					return { result: this.list() };
+					return { result: this.list().filter(({ path }) => path !== IGNORE_FILE || call.request?.ignoreFile) };
+				case "features":
+					return { result: FEATURES };
 				case "sync":
 					return { result: this.sync(call.request, sender) };
 				case "invite":
@@ -103,7 +107,7 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 					this.ctx.storage.sql.exec("UPDATE devices SET name = ? WHERE id = ?", deviceName(call.request), device);
 					return { result: null };
 				default:
-					return { error: "The server does not know this request" };
+					return { error: UNKNOWN_CALL };
 			}
 		} catch (error) {
 			return { error: String(error) };
@@ -193,7 +197,8 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 				if (update) sql.exec("INSERT INTO updates VALUES (?, ?, ?)", id, version, fromBase64(update));
 				if (version % COMPACT_EVERY === 0) this.compact(id);
 			});
-			this.broadcast({ type: "update", note: id, version, update: onlyText ? update : null }, sender);
+			const isIgnoreFile = path === IGNORE_FILE || before.path === IGNORE_FILE;
+			this.broadcast(isIgnoreFile ? { type: "ignoreFile" } : { type: "update", note: id, version, update: onlyText ? update : null }, sender);
 		}
 
 		// A device that was up to date is only missing its own edit, so the note does not need loading.

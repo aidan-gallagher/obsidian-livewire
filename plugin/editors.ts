@@ -43,7 +43,7 @@ export class Editors {
 		this.options = options;
 	}
 
-	/** Call when panes, their files or their modes may have changed. */
+	/** Call when panes, their files or their modes may have changed, or which notes are ignored. */
 	refresh(retries = MAX_RETRIES): void {
 		if (this.stopped) return;
 		clearTimeout(this.retryTimer);
@@ -52,6 +52,8 @@ export class Editors {
 			const path = view.file?.path;
 			if (view.getMode() !== "source") {
 				// Obsidian ignores the editor of a pane in reading mode, so edits that arrive there would never be saved.
+				unbind(view);
+			} else if (path && this.options.engine.ignores(path)) {
 				unbind(view);
 			} else if (path && !isBound(view)) {
 				this.attach(view, path).then(

@@ -2,6 +2,7 @@ import { Engine } from "../client/engine.ts";
 import type { Files, Remote, Store } from "../client/engine.ts";
 import { LiveRemote } from "../client/live.ts";
 import type { Note, NoteRecord } from "../client/note.ts";
+import { IGNORE_FILE, UNKNOWN_CALL } from "../src/protocol.ts";
 import type { Connection, SyncRequest } from "../src/protocol.ts";
 
 /** A stand-in for Obsidian on one device: files in memory, change events after every write, and a live connection. */
@@ -17,6 +18,8 @@ export class Device {
 	storeDelayMs = 0;
 	/** False for the command, which nothing tells about changed files. */
 	watchesFiles = true;
+	/** Whether the server is from before it could say what it supports. */
+	oldServer = false;
 	removed = false;
 	/** The files shown in editors. Like in Obsidian, an editor follows its file when that moves. */
 	private readonly editors: { path: string }[] = [];
@@ -40,6 +43,7 @@ export class Device {
 			onConnected: () => this.connected.resolve(),
 			onDisconnected: () => (this.connected = Promise.withResolvers<void>()),
 			onUpdate: (note, version, update) => void this.engine.receive(note, version, update),
+			onIgnoreFile: () => void this.syncAll(),
 			onCursor: () => {},
 			onRemoved: () => (this.removed = true),
 		});
@@ -52,6 +56,21 @@ export class Device {
 		this.live.connect();
 		await this.connected.promise;
 		await this.engine.syncAll();
+	}
+
+	/** Changes the ignore file in another program, then returns to this app. */
+	async ignore(rules: string): Promise<void> {
+		this.files.set(IGNORE_FILE, rules);
+		await this.engine.checkRules();
+	}
+
+	private async syncAll(): Promise<void> {
+		await this.engine.syncAll().catch((error: unknown) => this.errors.push(String(error)));
+	}
+
+	/** Obsidian says nothing about changes to hidden files. */
+	private watches(path: string): boolean {
+		return this.watchesFiles && path !== IGNORE_FILE;
 	}
 
 	offline(): void {
@@ -109,7 +128,7 @@ export class Device {
 			write: async (path, text, expected) => {
 				if ((this.files.get(path) ?? null) !== expected) return false;
 				this.files.set(path, text);
-				if (this.watchesFiles) void this.engine.fileChanged(path);
+				if (this.watches(path)) void this.engine.fileChanged(path);
 				return true;
 			},
 			rename: async (from, to) => {
@@ -122,7 +141,8 @@ export class Device {
 			trash: async (path) => {
 				this.trash.set(path, this.files.get(path)!);
 				this.trashed.push(this.files.get(path)!);
-				void this.delete(path);
+				if (this.watches(path)) void this.delete(path);
+				else this.files.delete(path);
 			},
 		};
 		const store: Store = {
@@ -137,13 +157,20 @@ export class Device {
 		};
 		const delayed: Remote = {
 			list: () => remote.list(),
+			features: () => (this.oldServer ? Promise.reject(new Error(UNKNOWN_CALL)) : remote.features()),
 			sync: async (request) => {
 				const reply = await remote.sync(request);
 				await this.beforeReply(request);
 				return reply;
 			},
 		};
-		return new Engine({ files, store, remote: delayed, onError: (path, error) => this.errors.push(`${path}: ${String(error)}`) });
+		return new Engine({
+			files,
+			store,
+			remote: delayed,
+			onIgnoreFile: () => void this.syncAll(),
+			onError: (path, error) => this.errors.push(`${path}: ${String(error)}`),
+		});
 	}
 }
 

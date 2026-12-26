@@ -1,7 +1,7 @@
 import { Notice, Platform, Plugin, requestUrl } from "obsidian";
 import type { TAbstractFile } from "obsidian";
 
-import { Engine } from "../client/engine.ts";
+import { Engine, OutdatedServer } from "../client/engine.ts";
 import { LiveRemote } from "../client/live.ts";
 import { checkInvitation, createVault, joinVault, leaveVault } from "../client/pairing.ts";
 import type { Invitation, Post } from "../client/pairing.ts";
@@ -17,7 +17,7 @@ interface Settings {
 	connection?: Connection;
 }
 
-export type Status = "Not connected" | "Offline" | "Syncing" | "Synced" | "Error";
+export type Status = "Not connected" | "Offline" | "Syncing" | "Synced" | "Error" | "Outdated server";
 
 interface Session {
 	engine: Engine;
@@ -54,7 +54,7 @@ export default class Livewire extends Plugin {
 			const invitation = checkInvitation({ server, vault: id, code, isNew: isNew !== undefined });
 			if (!invitation) new Notice("This pairing link is not complete. Scan the QR code again, or copy the whole link.");
 			// Any web page can open such a link, and joining a stranger's vault would send them every note.
-			else confirmPairing(this, invitation);
+			else void confirmPairing(this, invitation);
 		});
 		this.registerDomEvent(document, "visibilitychange", () => {
 			if (document.visibilityState === "visible") this.live?.wake();
@@ -65,6 +65,8 @@ export default class Livewire extends Plugin {
 		const { connection } = navigator as { connection?: EventTarget };
 		connection?.addEventListener("change", wake);
 		this.register(() => connection?.removeEventListener("change", wake));
+		// The ignore file can only be edited in another program.
+		this.registerDomEvent(window, "focus", () => void this.session?.engine.checkRules());
 		this.registerEditorExtension(editorSlot);
 		this.register(
 			trackViews(this.app.workspace, {
@@ -85,7 +87,13 @@ export default class Livewire extends Plugin {
 					changed(file);
 				}),
 			);
-			this.registerEvent(vault.on("rename", (file, from) => void this.session?.engine.fileRenamed(from, file.path)));
+			this.registerEvent(
+				vault.on("rename", (file, from) => {
+					void this.session?.engine.fileRenamed(from, file.path);
+					// It may have moved to where notes are ignored, or back.
+					this.session?.editors.refresh();
+				}),
+			);
 			this.registerEvent(vault.on("delete", (file) => void this.session?.engine.fileDeleted(file.path)));
 			const refresh = () => this.session?.editors.refresh();
 			this.registerEvent(workspace.on("layout-change", refresh));
@@ -171,10 +179,20 @@ export default class Livewire extends Plugin {
 				new Notice("This device was removed from the vault, so it no longer syncs. Your notes are still here.", 0);
 			},
 			onUpdate: (note, version, update) => void engine.receive(note, version, update),
+			onIgnoreFile: () => void this.syncAll(),
 			onCursor: (note, update) => editors.receiveCursor(note, update),
 		});
 		const store = new DatabaseStore(this.app, connection);
-		const engine = new Engine({ files: vaultFiles(this.app), store, remote: live, onError });
+		const engine = new Engine({
+			files: vaultFiles(this.app),
+			store,
+			remote: live,
+			onIgnoreFile: () => {
+				editors.refresh();
+				if (this.status !== "Offline") void this.syncAll();
+			},
+			onError,
+		});
 		const editors = new Editors({
 			workspace: this.app.workspace,
 			engine,
@@ -211,7 +229,7 @@ export default class Livewire extends Plugin {
 			// Losing the connection halfway is not an error: everything is synced again after reconnecting.
 			if (this.session === session && this.status !== "Offline") {
 				console.error("Livewire", error);
-				this.setStatus("Error");
+				this.setStatus(error instanceof OutdatedServer ? "Outdated server" : "Error");
 			}
 			return;
 		}

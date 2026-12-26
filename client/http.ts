@@ -1,5 +1,5 @@
 import { API } from "../src/protocol.ts";
-import type { Call, CallReply, Connection, NoteSummary, SyncReply, SyncRequest } from "../src/protocol.ts";
+import type { Call, CallReply, Connection, Feature, NoteSummary, SyncReply, SyncRequest } from "../src/protocol.ts";
 import type { Remote } from "./engine.ts";
 
 /** Plain web requests, for one-off syncs from places where a WebSocket may not get through. */
@@ -11,7 +11,11 @@ export class HttpRemote implements Remote {
 	}
 
 	async list(): Promise<NoteSummary[]> {
-		return (await this.call({ type: "list", request: undefined })) as NoteSummary[];
+		return (await this.call({ type: "list", request: { ignoreFile: true } })) as NoteSummary[];
+	}
+
+	async features(): Promise<Feature[]> {
+		return (await this.call({ type: "features", request: undefined })) as Feature[];
 	}
 
 	async sync(request: SyncRequest): Promise<SyncReply> {

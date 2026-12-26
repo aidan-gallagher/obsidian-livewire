@@ -4,10 +4,13 @@ import qrcode from "qrcode-generator";
 
 import { cleanServer, deviceId, invitationLink, readInvitation, Refusal } from "../client/pairing.ts";
 import type { Invitation } from "../client/pairing.ts";
+import { IGNORE_FILE } from "../src/protocol.ts";
 import type { Connection, Device } from "../src/protocol.ts";
 import type Livewire from "./main.ts";
+import { countSyncedNotes } from "./storage.ts";
 
 const SETUP_GUIDE = "https://obsidian-livewire-site.aidangallagher.workers.dev/set-up";
+const UPDATE_GUIDE = "https://github.com/aidan-gallagher/obsidian-livewire#update-your-server";
 const REFRESH_MS = 2000;
 const INVITATION_MS = 10 * 60_000;
 
@@ -97,7 +100,7 @@ export class SettingsTab extends PluginSettingTab {
 					.setCta()
 					.onClick(() => {
 						const invitation = readInvitation(link);
-						if (invitation) confirmPairing(plugin, invitation);
+						if (invitation) void confirmPairing(plugin, invitation);
 						else new Notice("That is not a pairing link.");
 					}),
 			);
@@ -141,7 +144,7 @@ export class SettingsTab extends PluginSettingTab {
 				.onClick(() =>
 					attempt(button.buttonEl, async () => {
 						cleanServer(server);
-						ask(plugin, `Sync “${plugin.app.vault.getName()}”?`, describeUpload(plugin, "your server"), "Sync this vault", create);
+						ask(plugin, `Sync “${plugin.app.vault.getName()}”?`, await describeUpload(plugin, "your server"), "Sync this vault", create);
 					}),
 				),
 		);
@@ -190,6 +193,7 @@ export class SettingsTab extends PluginSettingTab {
 			],
 			Syncing: ["refresh-cw", "--text-muted", "Syncing your notes…", ""],
 			Error: ["triangle-alert", "--text-error", "Some notes did not sync", "They are safe on this device."],
+			"Outdated server": ["triangle-alert", "--text-error", "Update your server", `It's too old for your ${IGNORE_FILE} file. Until you update it, some notes won't sync.`],
 			Offline: ["cloud-off", "--text-muted", navigator.onLine ? "Connecting to your server…" : "You're offline", "Changes are saved here, and sync once you're connected."],
 			"Not connected": ["cloud-off", "--text-muted", "Not connected", ""],
 		}[plugin.status];
@@ -199,6 +203,7 @@ export class SettingsTab extends PluginSettingTab {
 		setIcon(mark, icon);
 		row.setName(createFragment((parts) => parts.append(mark, name))).setDesc(description);
 		if (plugin.status === "Error") row.addButton((button) => button.setButtonText("Try again").onClick(() => void plugin.syncAll()));
+		if (plugin.status === "Outdated server") row.addButton((button) => button.setButtonText("Show me how").onClick(() => window.open(UPDATE_GUIDE)));
 	}
 
 	/** Shows a link that adds one device, and says so once a device has used it. */
@@ -325,12 +330,12 @@ function lastSeen(device: Device): string {
 	return isConnected(device) ? `Last seen ${moment.unix(Math.min(device.seen, Date.now()) / 1000).fromNow()}` : "Never connected";
 }
 
-export function confirmPairing(plugin: Livewire, invitation: Invitation): void {
+export async function confirmPairing(plugin: Livewire, invitation: Invitation): Promise<void> {
 	const { vault } = plugin.app;
 	const { host } = new URL(invitation.server);
-	const count = vault.getMarkdownFiles().length;
+	const count = await countSyncedNotes(plugin.app);
 	const effect = invitation.isNew
-		? describeUpload(plugin, host)
+		? await describeUpload(plugin, host)
 		: count
 			? `${countNotes(count)} in this vault will be shared with ${host}, and with every device connected there.`
 			: `Your notes on ${host} will be copied into this vault. Anything you write here will be shared with every device connected there.`;
@@ -344,8 +349,8 @@ export function confirmPairing(plugin: Livewire, invitation: Invitation): void {
 const countNotes = (count: number) => `The ${count === 1 ? "one note" : `${count} notes`}`;
 
 /** What starting a new vault on a server does. */
-function describeUpload(plugin: Livewire, where: string): string {
-	const count = plugin.app.vault.getMarkdownFiles().length;
+async function describeUpload(plugin: Livewire, where: string): Promise<string> {
+	const count = await countSyncedNotes(plugin.app);
 	return count ? `${countNotes(count)} in this vault will be uploaded to ${where}.` : `This vault has no notes yet. The ones you write will be uploaded to ${where}.`;
 }
 

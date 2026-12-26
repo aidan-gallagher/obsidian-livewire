@@ -501,6 +501,52 @@ await check("a device can leave and come back, and a crash straight after does n
 	assert.deepEqual(await tablet.files(), await laptop.files());
 });
 
+await check("an ignore file made in another program stops a note at once, also where it is open", async () => {
+	const all = (exists: boolean, path: string, on = apps) =>
+		retry(async () => {
+			for (const app of on) assert.equal(await app.exists(path), exists, `${path} on ${app.name}`);
+		}, 15_000);
+	const ignore = async (rules: string) => {
+		await laptop.write(".livewireignore", rules);
+		await laptop.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+	};
+	await laptop.write("Private/plan.md", "first line\n\nlast line\n");
+	await allSaved("Private/plan.md", "first line\n\nlast line\n");
+	await openLive("Private/plan.md", laptop, phone);
+	await ignore("Private/\n");
+	await all(true, ".livewireignore");
+	await retry(async () => {
+		for (const app of [laptop, phone]) assert.equal(await app.isLive(), false, `still live on ${app.name}`);
+	}, 15_000);
+	await laptop.cursorAfter("first line");
+	await laptop.type(" from the laptop");
+	await phone.cursorAfter("last line");
+	await phone.type(" from the phone");
+	await sleep(3000);
+	assert.equal(await laptop.read("Private/plan.md"), "first line from the laptop\n\nlast line\n");
+	assert.equal(await phone.read("Private/plan.md"), "first line\n\nlast line from the phone\n");
+	assert.equal(await tablet.read("Private/plan.md"), "first line\n\nlast line\n");
+
+	await laptop.write("diary.md", "shared by mistake\n");
+	await all(true, "diary.md");
+	await laptop.page.evaluate(async () => {
+		const { app } = window as any;
+		await app.fileManager.renameFile(app.vault.getFileByPath("diary.md"), "Private/diary.md");
+	});
+	await all(false, "diary.md");
+	assert.equal(await laptop.read("Private/diary.md"), "shared by mistake\n");
+	assert.equal(await phone.exists("Private/diary.md"), false);
+
+	await ignore("Private/diary.md\n");
+	await allSaved("Private/plan.md", "first line from the laptop\n\nlast line from the phone\n");
+	await openLive("Private/plan.md", laptop, phone);
+	await rm(join(laptop.vault, "Private/diary.md"));
+	await rm(join(laptop.vault, ".livewireignore"));
+	await laptop.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+	await all(false, ".livewireignore");
+	for (const app of apps) await retry(async () => assert.equal(await app.status(), "Synced", app.name), 15_000);
+});
+
 await check("another vault syncs through the same server, and stays separate", async () => {
 	const work = new ObsidianApp(root, "Work", 9304);
 	const workNotes = { "Plan.md": "for work\n" };

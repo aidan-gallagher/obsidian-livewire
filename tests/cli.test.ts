@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -7,7 +7,7 @@ import { buildSync } from "esbuild";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { invitationLink } from "../client/pairing.ts";
-import { call, invite, newVault } from "./vault.ts";
+import { call, invite, newVault, paths as serverPaths } from "./vault.ts";
 
 const run = promisify(execFile);
 let folder: string;
@@ -51,6 +51,20 @@ it("pairs folders, then syncs them both ways", async () => {
 	for (const name of ["a", "b"]) {
 		expect(await readFile(join(folder, name, "note.md"), "utf8")).toBe("first from a\n\nsecond from b\n");
 	}
+});
+
+it("leaves out what the ignore file covers, also in a folder that only just joined", async () => {
+	const vault = await newVault();
+	const [first, second] = [join(folder, "ignoring"), join(folder, "joining")];
+	for (const path of [first, second]) await livewire("pair", path, invitationLink({ ...vault, code: await invite(vault) }));
+	await writeFile(join(first, ".livewireignore"), "secret*\n");
+	await writeFile(join(first, "secret.md"), "first");
+	await writeFile(join(first, "note.md"), "shared");
+	await writeFile(join(second, "secret plan.md"), "second");
+	await livewire("sync", first);
+	await livewire("sync", second);
+	expect((await serverPaths(vault)).sort()).toEqual([".livewireignore", "note.md"]);
+	expect((await readdir(second)).sort()).toEqual([".livewire", ".livewireignore", "note.md", "secret plan.md"]);
 });
 
 it("is listed once when a folder is paired again", async () => {

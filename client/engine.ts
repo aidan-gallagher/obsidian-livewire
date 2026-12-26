@@ -2,8 +2,9 @@ import { fromBase64, toBase64 } from "lib0/buffer";
 import { uuidv4 } from "lib0/random";
 import * as Y from "yjs";
 
-import { isSyncable, withSuffix } from "../src/protocol.ts";
-import type { NoteSummary, SyncReply, SyncRequest } from "../src/protocol.ts";
+import { IGNORE_FILE, isSyncable, UNKNOWN_CALL, withSuffix } from "../src/protocol.ts";
+import type { Feature, NoteSummary, SyncReply, SyncRequest } from "../src/protocol.ts";
+import { IgnoreRules, joinRules } from "./ignore.ts";
 import { Note, REMOTE } from "./note.ts";
 import type { NoteRecord } from "./note.ts";
 
@@ -27,6 +28,7 @@ export interface Store {
 
 export interface Remote {
 	list(): Promise<NoteSummary[]>;
+	features(): Promise<Feature[]>;
 	sync(request: SyncRequest): Promise<SyncReply>;
 }
 
@@ -34,6 +36,8 @@ export interface EngineOptions {
 	files: Files;
 	store: Store;
 	remote: Remote;
+	/** The ignore file on this device turned out to have changed. Call `syncAll` to send it, and to sync the notes it no longer covers. */
+	onIgnoreFile?: () => void;
 	onError?: (path: string, error: unknown) => void;
 }
 
@@ -83,6 +87,7 @@ class Places {
 
 export class Engine {
 	private readonly options: EngineOptions;
+	private readonly rules = new IgnoreRules();
 	private readonly places = new Places();
 	/** IDs given to files here that have no record yet. */
 	private readonly fresh = new Set<string>();
@@ -99,6 +104,7 @@ export class Engine {
 
 	/** Call once, before anything else. */
 	async start(): Promise<void> {
+		await this.readRules();
 		for (const { id, path, deleted } of await this.options.store.list()) {
 			if (deleted) this.deletions.add(id);
 			else this.places.set(id, path);
@@ -110,22 +116,40 @@ export class Engine {
 		await Promise.all(this.queues.values());
 	}
 
+	/** Whether the ignore file covers this path. */
+	ignores(path: string): boolean {
+		return this.rules.cover(path);
+	}
+
 	async syncAll(): Promise<void> {
-		const [remote, files] = await Promise.all([this.options.remote.list(), this.options.files.list()]);
-		const local = new Set(files.filter(isSyncable));
-		await this.findMissing(local);
+		await this.readRules();
+		let [remote, files] = await Promise.all([this.options.remote.list(), this.options.files.list()]);
+		await this.findMissing(files);
+		await this.syncRules(remote, files.includes(IGNORE_FILE));
+		// Notes that arrived in the meantime were still held to the old rules, and may be missing from the old list.
+		if (await this.readRules()) remote = await this.options.remote.list();
+		const local = new Set(files.filter((path) => path !== IGNORE_FILE && this.syncs(path)));
 
 		const versions = new Map<string, number>();
 		for (const { id, path, version, deleted } of remote) {
+			if (path === IGNORE_FILE) continue;
+			const here = this.places.pathOf(id);
+			if (here !== undefined && this.ignores(here)) {
+				if (deleted || this.ignores(path) || this.open.has(id)) continue;
+				// Another device moved the note to where it does sync, so it is fetched like a new one. What is here stays.
+				await this.attempt(id, () => this.forget(id));
+			}
 			const known = this.places.pathOf(id) !== undefined || this.deletions.has(id);
-			if (!known && deleted) continue;
+			if (!known && (deleted || this.ignores(path))) continue;
 			// Another path here means the connection was lost before the note was put in its place, so it is synced whatever its version.
 			versions.set(id, !known || this.places.pathOf(id) === path ? version : -1);
 			// The same file on both sides, from before this device synced: treat it as that note.
 			if (!known && local.has(path) && this.places.idAt(path) === undefined) this.places.set(id, path);
 		}
 		for (const path of local) if (this.places.idAt(path) === undefined) this.name(path);
-		for (const [id] of this.places.entries()) if (!versions.has(id)) versions.set(id, 0);
+		for (const [id, path] of this.places.entries()) {
+			if (path !== IGNORE_FILE && !this.ignores(path) && !versions.has(id)) versions.set(id, 0);
+		}
 		for (const id of this.deletions) if (!versions.has(id)) versions.set(id, 0);
 
 		const waiting = [...versions];
@@ -140,7 +164,7 @@ export class Engine {
 
 	/** Call when a file was created or changed, by an editor or by anything else. */
 	async fileChanged(path: string): Promise<void> {
-		if (!isSyncable(path)) return;
+		if (!this.syncs(path)) return;
 		const id = this.places.idAt(path) ?? this.name(path);
 		await this.attempt(id, async () => {
 			const note = this.open.get(id);
@@ -153,9 +177,18 @@ export class Engine {
 	async fileRenamed(from: string, to: string): Promise<void> {
 		const id = this.places.idAt(from);
 		if (id === undefined) return await this.fileChanged(to);
-		if (!isSyncable(to)) return await this.fileDeleted(from);
+		if (!this.syncs(to) || this.ignores(from)) {
+			// Moving a note to where it does not sync removes it from other devices. Moving it back makes it a new note.
+			await Promise.all([this.fileDeleted(from), this.fileChanged(to)]);
+			return;
+		}
 		this.places.set(id, to);
 		await this.attempt(id, async () => {
+			await this.checkRules();
+			if (this.ignores(to)) {
+				this.places.remove(id);
+				return await this.delete(id, from);
+			}
 			const note = await this.load(id);
 			if (note) await this.markMoved(note);
 			await this.exchange(id);
@@ -177,6 +210,8 @@ export class Engine {
 
 	/** Call when the server announces a change made by another device. */
 	async receive(id: string, version: number, encoded: string | null): Promise<void> {
+		const here = this.places.pathOf(id);
+		if (here !== undefined && this.ignores(here)) return;
 		const update = encoded === null ? null : fromBase64(encoded);
 		// Applied before queueing, so an open editor never waits for a request that is still running.
 		const open = this.open.get(id);
@@ -200,7 +235,7 @@ export class Engine {
 	 */
 	async attach(path: string, read: () => EditorContent | undefined, bind: (note: Note) => void): Promise<boolean> {
 		const id = this.places.idAt(path);
-		if (id === undefined) return false;
+		if (id === undefined || this.ignores(path)) return false;
 		return await this.run(id, async () => {
 			if (!(await this.load(id))) await this.exchange(id);
 			const note = await this.load(id);
@@ -246,22 +281,66 @@ export class Engine {
 		});
 	}
 
+	private syncs(path: string): boolean {
+		return isSyncable(path) && !this.ignores(path);
+	}
+
+	/** Returns whether the ignore file changed. */
+	private async readRules(): Promise<boolean> {
+		return this.rules.update((await this.options.files.read(IGNORE_FILE)) ?? "");
+	}
+
+	/** Runs before anything is sent, because nothing says when a hidden file changes in Obsidian. Call it too when the file may have changed. */
+	async checkRules(): Promise<void> {
+		if (await this.readRules()) this.options.onIgnoreFile?.();
+	}
+
+	/**
+	 * Syncs the ignore file. Has to finish before any other note is synced, so this device never sends one that another device ignores.
+	 * That is also why it throws, unlike the syncing of other notes.
+	 */
+	private async syncRules(remote: NoteSummary[], exists: boolean): Promise<void> {
+		const exchange = (id: string) => this.run(id, () => this.exchange(id, -1));
+		const onServer = (id: string) => remote.some((note) => note.id === id);
+		const theirs = remote.find(({ path, deleted }) => path === IGNORE_FILE && !deleted)?.id;
+		const ours = this.places.idAt(IGNORE_FILE);
+		// In this order, so a file that was deleted elsewhere is gone before the one that replaced it arrives.
+		if (ours !== undefined && onServer(ours)) await exchange(ours);
+		if (theirs !== undefined && theirs !== ours) await exchange(theirs);
+
+		const made = this.places.idAt(IGNORE_FILE) ?? (exists ? this.name(IGNORE_FILE) : undefined);
+		if (made === undefined || onServer(made)) return;
+		if (!(await this.serverHas("ignoreFile"))) throw new OutdatedServer(`Your server is too old for ${IGNORE_FILE}. Update the server, or remove the file`);
+		await exchange(made);
+	}
+
+	private async serverHas(feature: Feature): Promise<boolean> {
+		try {
+			return (await this.options.remote.features()).includes(feature);
+		} catch (error) {
+			if (error instanceof Error && error.message === UNKNOWN_CALL) return false;
+			throw error;
+		}
+	}
+
 	/** Finds notes whose file was moved or deleted while nothing was watching. */
-	private async findMissing(local: Set<string>): Promise<void> {
+	private async findMissing(listed: string[]): Promise<void> {
 		const { files, store } = this.options;
 		const notes = this.places.entries();
-		const missing = notes.filter(([, path]) => !local.has(path));
+		const present = new Set(listed);
+		const missing = notes.filter(([, path]) => !present.has(path));
 		if (missing.length === 0) return;
 
 		const suspicious = missing.length >= SUSPICIOUS_LOSS && missing.length > notes.length / 2;
 		const unknown = new Map<string, string>();
-		for (const path of local) if (this.places.idAt(path) === undefined) unknown.set(path, (await files.read(path)) ?? "");
+		for (const path of listed) if (this.syncs(path) && this.places.idAt(path) === undefined) unknown.set(path, (await files.read(path)) ?? "");
 
 		for (const [id, path] of missing) {
 			await this.attempt(id, async () => {
 				const note = await this.load(id);
 				const gone = note && note.disk !== null && this.places.pathOf(id) === path && (await files.read(path)) === null;
 				if (!gone) return;
+				if (this.ignores(path)) return await this.forget(id);
 
 				const [moved] = [...unknown].find(([to, text]) => text && text === note.disk && this.places.idAt(to) === undefined) ?? [];
 				if (moved !== undefined) {
@@ -321,6 +400,9 @@ export class Engine {
 	private async send(note: Note): Promise<boolean> {
 		const { remote, store } = this.options;
 		const { id } = note;
+		await this.checkRules();
+		const here = this.places.pathOf(id);
+		if (here !== undefined && this.ignores(here)) return false;
 		// Saved first: if the reply is lost, the same edit is sent again instead of being made twice.
 		if (note.pending) await this.remember(note);
 		// Read and cleared together, with nothing awaited between, so typing is never cleared without being sent.
@@ -371,6 +453,11 @@ export class Engine {
 			note.disk = null;
 			this.deletions.delete(id);
 		}
+		if (path === undefined && this.ignores(reply.path)) {
+			// Either new to this device, or deleted here and brought back by another.
+			await store.delete(id);
+			return false;
+		}
 		// A path that changed during the request was changed here, and is about to be sent.
 		if (this.places.pathOf(id) === path && reply.path !== path) await this.place(note, reply.path);
 		return true;
@@ -392,6 +479,8 @@ export class Engine {
 	/** Frees a path another note needs. If the server has a place for the note, syncing it again moves it there. */
 	private async moveAside(id: string): Promise<void> {
 		const from = this.places.pathOf(id)!;
+		// A vault has one ignore file. Its rules are added to the other note's when that is saved.
+		if (from === IGNORE_FILE) return await this.forget(id);
 		const to = conflictPath(from);
 		this.places.set(id, to);
 		await this.options.files.rename(from, to);
@@ -425,8 +514,18 @@ export class Engine {
 		const note = await this.load(id);
 		this.fresh.delete(id);
 		if (!note) return;
+		await this.checkRules();
+		// Only the file here is gone. Other devices keep theirs, because nothing about an ignored note is synced.
+		if (this.ignores(path)) return await this.options.store.delete(id);
 		await this.markDeleted(note, path);
 		await this.exchange(id);
+	}
+
+	/** As if this device never had the note. Its file stays. */
+	private async forget(id: string): Promise<void> {
+		this.places.remove(id);
+		this.fresh.delete(id);
+		await this.options.store.delete(id);
 	}
 
 	private async markDeleted(note: Note, path: string): Promise<void> {
@@ -465,7 +564,10 @@ export class Engine {
 			} else if (note.disk === null) {
 				// A file that is not this note is in the way.
 				const found = await files.read(path);
-				if (found !== null && found !== text) await this.keepCopy(path, found);
+				if (found !== null && found !== text) {
+					if (path === IGNORE_FILE) this.addRules(note, found);
+					else await this.keepCopy(path, found);
+				}
 				note.disk = found;
 			} else {
 				if ((await files.read(path)) === null) return;
@@ -473,6 +575,12 @@ export class Engine {
 			}
 			await this.remember(note);
 		}
+	}
+
+	/** Keeps the rules of both devices, because losing one could send a private note. */
+	private addRules(note: Note, ours: string): void {
+		note.edit(joinRules(note.text, ours));
+		void this.attempt(note.id, () => this.exchange(note.id));
 	}
 
 	private async keepCopy(path: string, text: string): Promise<void> {
@@ -529,6 +637,9 @@ export class Engine {
 		return result;
 	}
 }
+
+/** The server lacks something that is needed to sync this vault. */
+export class OutdatedServer extends Error {}
 
 class Taken extends Error {
 	readonly id: string;
