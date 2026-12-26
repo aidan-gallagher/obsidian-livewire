@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { rename as fsRename, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { rename as fsRename, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { crc32, deflateSync } from "node:zlib";
 import { chromium } from "playwright-core";
 import type { Browser } from "playwright-core";
 
@@ -363,6 +365,20 @@ await check("changing properties syncs", async () => {
 	await allSaved("properties.md", "---\ntags:\n  - synced\n---\nfirst line\n\nmiddle line\n\nlast line\n");
 });
 
+/** Makes a PNG file of one colour. */
+function picture(width: number, height: number, color: [number, number, number]): Buffer {
+	const chunk = (type: string, data: Buffer) => {
+		const [length, check] = [Buffer.alloc(4), Buffer.alloc(4)];
+		length.writeUInt32BE(data.length);
+		check.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type), data])));
+		return Buffer.concat([length, Buffer.from(type), data, check]);
+	};
+	const header = Buffer.from([0, 0, 0, width, 0, 0, 0, height, 8, 2, 0, 0, 0]);
+	const row = Buffer.from([0, ...Array.from({ length: width }, () => color).flat()]);
+	const pixels = deflateSync(Buffer.concat(Array.from({ length: height }, () => row)));
+	return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", header), chunk("IDAT", pixels), chunk("IEND", Buffer.alloc(0))]);
+}
+
 /** What a user does in the file list. */
 const rename = (on: ObsidianApp, from: string, to: string) =>
 	on.page.evaluate(
@@ -576,6 +592,84 @@ await check("text files other than notes sync too, exactly as they are", async (
 	await rm(join(laptop.vault, "Data/old.txt"));
 	await laptop.closeSettings();
 	for (const app of apps) await retry(async () => assert.equal(await app.status(), "Synced", app.name), 15_000);
+});
+
+await check("pictures and other files sync, and show up in an open note", async () => {
+	const folder = join(root, "files-cli");
+	const place = async (on: ObsidianApp, path: string, data: Buffer | string) => {
+		await mkdir(join(on.vault, path, ".."), { recursive: true });
+		await writeFile(join(on.vault, path), data);
+	};
+	const allHave = (path: string, data: Buffer | string) =>
+		retry(async () => {
+			for (const app of apps) assert.ok(Buffer.from(data).equals(await readFile(join(app.vault, path))), `${path} on ${app.name}`);
+		}, 30_000);
+
+	const note = "A picture:\n\n![[shot.png]]\n\nlast line\n";
+	await laptop.write("pictures.md", note);
+	await allSaved("pictures.md", note);
+	await openLive("pictures.md", laptop, phone);
+	const shot = picture(40, 30, [200, 30, 30]);
+	const began = Date.now();
+	await place(laptop, "Files/shot.png", shot);
+	await allHave("Files/shot.png", shot);
+	const took = Date.now() - began;
+	const width = (on: ObsidianApp) => on.page.evaluate(() => document.querySelector<HTMLImageElement>(".workspace-leaf.mod-active .image-embed img")?.naturalWidth);
+	for (const app of [laptop, phone]) await retry(async () => assert.equal(await width(app), 40, `The picture does not show on ${app.name}`), 10_000);
+
+	// Replaced by one of another size. Obsidian shows that once the note is opened again.
+	const wide = picture(90, 30, [30, 30, 200]);
+	await place(phone, "Files/shot.png", wide);
+	await allHave("Files/shot.png", wide);
+	for (const path of ["live.md", "pictures.md"]) await openLive(path, laptop, phone);
+	for (const app of [laptop, phone]) await retry(async () => assert.equal(await width(app), 90, `The old picture still shows on ${app.name}`), 10_000);
+
+	const large = randomBytes(20_000_000);
+	await place(laptop, "Files/deep/large.bin", large);
+	await place(laptop, "Files/board.canvas", '{"nodes":[],"edges":[]}');
+	await allHave("Files/deep/large.bin", large);
+	await allHave("Files/board.canvas", '{"nodes":[],"edges":[]}');
+	await rename(laptop, "Files", "Moved files");
+	await allHave("Moved files/deep/large.bin", large);
+	for (const app of apps) await retry(async () => assert.ok(!(await app.exists("Files")), `Files is still on ${app.name}`));
+	assert.ok(!(await phone.exists(".trash/Files")) && !(await phone.exists(".trash/large.bin")), "A moved file ended up in the trash");
+
+	await online(false);
+	for (const app of apps) await retry(async () => assert.equal(await app.status(), "Offline"));
+	const [red, green] = [picture(10, 10, [255, 0, 0]), picture(20, 20, [0, 255, 0])];
+	await place(laptop, "Moved files/shot.png", red);
+	await place(phone, "Moved files/shot.png", green);
+	await sleep(1500);
+	await online(true);
+	await retry(async () => {
+		for (const app of apps) {
+			const names = (await readdir(join(app.vault, "Moved files"))).filter((name) => name.startsWith("shot")).sort();
+			assert.equal(names.length, 2, `${names.join(", ")} on ${app.name}`);
+			const sizes = await Promise.all(names.map(async (name) => (await readFile(join(app.vault, "Moved files", name))).length));
+			assert.deepEqual(sizes.sort(), [red.length, green.length].sort());
+			const shown = await readFile(join(app.vault, "Moved files/shot.png"));
+			assert.ok(shown.equals(await readFile(join(laptop.vault, "Moved files/shot.png"))));
+		}
+	}, 30_000);
+
+	const { connection } = await laptop.settings();
+	await run("node", ["dist/livewire.mjs", "pair", folder, invitationLink({ ...connection!, code: await laptop.invite() }), "--name", "Files"]);
+	await run("node", ["dist/livewire.mjs", "sync", folder]);
+	assert.ok(large.equals(await readFile(join(folder, "Moved files/deep/large.bin"))));
+	await writeFile(join(folder, "from the command.pdf"), "%PDF");
+	await rm(join(folder, "Moved files/deep/large.bin"));
+	await run("node", ["dist/livewire.mjs", "sync", folder]);
+	await allHave("from the command.pdf", "%PDF");
+	for (const app of apps) await retry(async () => assert.ok(!(await app.exists("Moved files/deep"))));
+
+	await place(laptop, "film.mp4", Buffer.alloc(50_000_001));
+	await laptop.openSettings();
+	const row = await laptop.setting("One file doesn't sync");
+	assert.equal(await row.locator(".setting-item-description").textContent(), "film.mp4: It is larger than 50 MB");
+	await rm(join(laptop.vault, "film.mp4"));
+	await laptop.closeSettings();
+	for (const app of apps) await retry(async () => assert.equal(await app.status(), "Synced", app.name), 15_000);
+	return `a picture took ${took} ms`;
 });
 
 await check("another vault syncs through the same server, and stays separate", async () => {

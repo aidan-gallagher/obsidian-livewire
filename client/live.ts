@@ -1,5 +1,20 @@
 import { API, REMOVED, SOCKET_PROTOCOL } from "../src/protocol.ts";
-import type { Call, Calls, ClientMessage, Connection, Feature, NoteSummary, ServerMessage, SyncReply, SyncRequest } from "../src/protocol.ts";
+import type {
+	Attachment,
+	AttachmentChange,
+	AttachmentReply,
+	Call,
+	Calls,
+	ClientMessage,
+	Connection,
+	Feature,
+	NoteSummary,
+	ServerMessage,
+	SyncReply,
+	SyncRequest,
+} from "../src/protocol.ts";
+import type { AttachmentRemote, Bytes } from "./attachments.ts";
+import { download, upload } from "./contents.ts";
 import type { Remote } from "./engine.ts";
 
 export interface LiveHandlers {
@@ -10,6 +25,7 @@ export interface LiveHandlers {
 	onUpdate(note: string, version: number, update: string | null): void;
 	/** Another device changed the ignore file. */
 	onIgnoreFile(): void;
+	onAttachment(attachment: Attachment): void;
 	onCursor(note: string, update: string): void;
 }
 
@@ -21,9 +37,8 @@ const MAX_RETRY_MS = 30_000;
 const WAKE_MS = 3000;
 
 /** A connection that stays open, and reopens itself, so edits arrive as they are made. */
-export class LiveRemote implements Remote {
-	private readonly url: string;
-	private readonly token: string;
+export class LiveRemote implements Remote, AttachmentRemote {
+	private readonly connection: Connection;
 	private readonly handlers: LiveHandlers;
 	private readonly waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
 	private socket: WebSocket | undefined;
@@ -34,15 +49,15 @@ export class LiveRemote implements Remote {
 	private heardAt = 0;
 	private unsent = 0;
 
-	constructor({ server, vault, token }: Connection, handlers: LiveHandlers) {
-		this.url = `${server.replace(/^http/, "ws")}${API}/${vault}/live`;
-		this.token = token;
+	constructor(connection: Connection, handlers: LiveHandlers) {
+		this.connection = connection;
 		this.handlers = handlers;
 	}
 
 	connect(): void {
 		this.close();
-		const socket = new WebSocket(this.url, [SOCKET_PROTOCOL, this.token]);
+		const { server, vault, token } = this.connection;
+		const socket = new WebSocket(`${server.replace(/^http/, "ws")}${API}/${vault}/live`, [SOCKET_PROTOCOL, token]);
 		this.socket = socket;
 		this.heardAt = Date.now();
 		this.pingTimer = setInterval(() => this.ping(socket), PING_MS);
@@ -94,7 +109,7 @@ export class LiveRemote implements Remote {
 	}
 
 	list(): Promise<NoteSummary[]> {
-		return this.call("list", { ignoreFile: true, textFiles: true });
+		return this.call("list", { ignoreFile: true, textFiles: true, attachments: true });
 	}
 
 	features(): Promise<Feature[]> {
@@ -103,6 +118,22 @@ export class LiveRemote implements Remote {
 
 	sync(request: SyncRequest): Promise<SyncReply> {
 		return this.call("sync", request);
+	}
+
+	attachments(): Promise<Attachment[]> {
+		return this.call("attachments", undefined);
+	}
+
+	setAttachment(change: AttachmentChange): Promise<AttachmentReply> {
+		return this.call("setAttachment", change);
+	}
+
+	upload(hash: string, data: Bytes): Promise<void> {
+		return upload(this.connection, hash, data);
+	}
+
+	download(hash: string): Promise<Bytes> {
+		return download(this.connection, hash);
 	}
 
 	sendCursor(note: string, update: string): void {
@@ -148,6 +179,8 @@ export class LiveRemote implements Remote {
 			this.handlers.onUpdate(message.note, message.version, message.update);
 		} else if (message.type === "ignoreFile") {
 			this.handlers.onIgnoreFile();
+		} else if (message.type === "attachment") {
+			this.handlers.onAttachment(message.attachment);
 		} else if (message.type === "cursor") {
 			this.handlers.onCursor(message.note, message.update);
 		} else if ("error" in message.reply) {

@@ -2,8 +2,22 @@ import { DurableObject } from "cloudflare:workers";
 import { fromBase64, toBase64 } from "lib0/buffer";
 import * as Y from "yjs";
 
-import { IGNORE_FILE, isNote, isSyncable, REMOVED, SOCKET_PROTOCOL, UNKNOWN_CALL, withSuffix } from "./protocol.ts";
-import type { Call, CallReply, Calls, ClientMessage, Device, Feature, NoteSummary, ServerMessage, SyncReply, SyncRequest } from "./protocol.ts";
+import { IGNORE_FILE, isAttachment, isNote, isSyncable, REMOVED, SOCKET_PROTOCOL, UNKNOWN_CALL, withSuffix } from "./protocol.ts";
+import type {
+	Attachment,
+	AttachmentChange,
+	AttachmentReply,
+	Call,
+	CallReply,
+	Calls,
+	ClientMessage,
+	Device,
+	Feature,
+	NoteSummary,
+	ServerMessage,
+	SyncReply,
+	SyncRequest,
+} from "./protocol.ts";
 import { serverAuth } from "./server.ts";
 
 const COMPACT_EVERY = 100;
@@ -17,13 +31,14 @@ const SEEN_EVERY_MS = 60_000;
 /** Devices ping every 20 seconds. One that lost its network without saying so goes quiet, but its socket can stay open for minutes. */
 const ONLINE_MS = 45_000;
 
-const FEATURES: Feature[] = ["ignoreFile", "textFiles"];
+const FEATURES: Feature[] = ["ignoreFile", "textFiles", "attachments"];
 
 /** What a device said it can handle, when it asked for the list of notes. Nothing until then. */
 type Known = Calls["list"]["request"] | null;
 
 /** `deleted` is when that happened, 0 for a note that exists, or 1 from before the time was kept. An erased note has no path. */
 type NoteRow = { id: string; path: string; version: number; deleted: number };
+type AttachmentRow = { id: string; path: string; version: number; hash: string | null };
 
 /** One vault: its notes and the devices that may open it. Callers have to check a device's token first. */
 export class Vault extends DurableObject<Cloudflare.Env> {
@@ -40,6 +55,11 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 			CREATE TABLE IF NOT EXISTS long_updates (
 				id TEXT, version INTEGER, part INTEGER, data BLOB NOT NULL, PRIMARY KEY (id, version, part)
 			) WITHOUT ROWID;
+			CREATE TABLE IF NOT EXISTS attachments (
+				id TEXT PRIMARY KEY, path TEXT NOT NULL, version INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, hash TEXT
+			);
+			CREATE UNIQUE INDEX IF NOT EXISTS attachment_paths ON attachments (path) WHERE deleted = 0;
+			CREATE TABLE IF NOT EXISTS contents (hash TEXT PRIMARY KEY, used INTEGER NOT NULL);
 		`);
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 	}
@@ -62,6 +82,16 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 		sql.exec("DELETE FROM used_invites WHERE expires < ?", Date.now());
 		const { rowsWritten } = sql.exec("INSERT OR IGNORE INTO used_invites VALUES (?, ?)", invite.id, invite.expires);
 		return rowsWritten > 0 ? this.addDevice(name) : undefined;
+	}
+
+	/** Returns false if the device was removed. */
+	hasDevice(device: string): boolean {
+		return this.see(device);
+	}
+
+	/** Notes that the bucket has this content. */
+	addContent(hash: string): void {
+		this.ctx.storage.sql.exec("INSERT INTO contents VALUES (?, ?) ON CONFLICT (hash) DO UPDATE SET used = excluded.used", hash, Date.now());
 	}
 
 	/** Returns undefined if the device was removed. */
@@ -102,6 +132,10 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 					return { result: FEATURES };
 				case "sync":
 					return { result: this.sync(call.request, sender) };
+				case "attachments":
+					return { result: this.attachments() };
+				case "setAttachment":
+					return { result: this.setAttachment(call.request, sender) };
 				case "invite":
 					return { result: await this.invite(this.ctx.id.name!) };
 				case "inviteVault": {
@@ -184,7 +218,7 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 		if (erased && !deleted && !(request.path && isWhole(request))) return { version: 0, path: "", deleted: false, update: null };
 
 		let path = deleted ? before.path : (request.path ?? before.path);
-		if (!deleted && this.noteAt(path, id)) path = this.freePath(path);
+		if (!deleted && this.noteAt(path, id)) path = freePath(path, (candidate) => this.noteAt(candidate) !== undefined);
 
 		let { version } = before;
 		const onlyText = path === before.path && deleted === before.deleted;
@@ -229,16 +263,54 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 		};
 	}
 
+	/** Includes deleted ones, and erases the names of old ones, as `list` does. */
+	private attachments(): Attachment[] {
+		const { sql } = this.ctx.storage;
+		sql.exec("UPDATE attachments SET path = '' WHERE deleted BETWEEN 1 AND ? AND path != ''", Date.now() - ERASE_AFTER_MS);
+		return [...sql.exec<AttachmentRow>("SELECT id, path, version, hash FROM attachments")];
+	}
+
+	private setAttachment(change: AttachmentChange, sender?: WebSocket): AttachmentReply {
+		const { sql } = this.ctx.storage;
+		const { id, hash } = change;
+		if (!/^[\w-]{1,64}$/.test(id)) throw new Error("Invalid file ID");
+		if (!isAttachment(change.path)) throw new Error(`Cannot sync path: ${change.path}`);
+		if (hash !== null && !isHash(hash)) throw new Error("Invalid hash");
+
+		const at = (path: string) => [...sql.exec<AttachmentRow>("SELECT id, path, version, hash FROM attachments WHERE path = ? AND deleted = 0", path)][0];
+		const [current] = sql.exec<AttachmentRow>("SELECT id, path, version, hash FROM attachments WHERE id = ?", id);
+		if (change.version !== (current?.version ?? 0)) return { saved: false, attachment: current ?? null };
+		if (hash === null && !current) return { saved: true, attachment: null };
+		const other = hash === null ? undefined : at(change.path);
+		if (other && !current) return { saved: false, attachment: null, taken: other };
+
+		const now = Date.now();
+		if (hash !== null) {
+			const { rowsWritten } = sql.exec("UPDATE contents SET used = ? WHERE hash = ?", now, hash);
+			if (rowsWritten === 0) return { saved: false, attachment: current ?? null, needsContent: true };
+		}
+		const isFree = !other || other.id === id;
+		const path = hash === null ? current!.path : isFree ? change.path : freePath(change.path, (candidate) => at(candidate) !== undefined);
+		if (current && path === current.path && hash === current.hash) return { saved: true, attachment: current };
+
+		const attachment = { id, path, version: change.version + 1, hash };
+		sql.exec(
+			`INSERT INTO attachments (id, path, version, deleted, hash) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (id) DO UPDATE SET path = excluded.path, version = excluded.version, deleted = excluded.deleted, hash = excluded.hash`,
+			id,
+			path,
+			attachment.version,
+			hash === null ? now : 0,
+			hash,
+		);
+		if (current?.hash && current.hash !== hash) sql.exec("UPDATE contents SET used = ? WHERE hash = ?", now, current.hash);
+		this.broadcast({ type: "attachment", attachment }, sender, (known) => known?.attachments === true);
+		return { saved: true, attachment };
+	}
+
 	private noteAt(path: string, except = ""): string | undefined {
 		const query = "SELECT id FROM notes WHERE path = ? AND deleted = 0 AND id != ?";
 		return [...this.ctx.storage.sql.exec<{ id: string }>(query, path, except)][0]?.id;
-	}
-
-	private freePath(path: string): string {
-		for (let number = 2; ; number++) {
-			const candidate = withSuffix(path, String(number));
-			if (!this.noteAt(candidate)) return candidate;
-		}
 	}
 
 	private store(id: string, version: number, data: Uint8Array): void {
@@ -291,6 +363,18 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 			if (socket === sender || socket.readyState !== WebSocket.OPEN) continue;
 			if (wants(socket.deserializeAttachment() as Known)) socket.send(data);
 		}
+	}
+}
+
+/** Where the bucket keeps a file's content. */
+export const contentKey = (vault: string, hash: string): string => `${vault}/files/${hash}`;
+
+export const isHash = (hash: string): boolean => /^[0-9a-f]{64}$/.test(hash);
+
+function freePath(path: string, isTaken: (path: string) => boolean): string {
+	for (let number = 2; ; number++) {
+		const candidate = withSuffix(path, String(number));
+		if (!isTaken(candidate)) return candidate;
 	}
 }
 

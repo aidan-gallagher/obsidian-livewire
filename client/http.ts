@@ -1,9 +1,11 @@
 import { API } from "../src/protocol.ts";
-import type { Call, CallReply, Connection, Feature, NoteSummary, SyncReply, SyncRequest } from "../src/protocol.ts";
+import type { Attachment, AttachmentChange, AttachmentReply, Call, CallReply, Connection, Feature, NoteSummary, SyncReply, SyncRequest } from "../src/protocol.ts";
+import type { AttachmentRemote, Bytes } from "./attachments.ts";
+import { download, upload } from "./contents.ts";
 import type { Remote } from "./engine.ts";
 
 /** Plain web requests, for one-off syncs from places where a WebSocket may not get through. */
-export class HttpRemote implements Remote {
+export class HttpRemote implements Remote, AttachmentRemote {
 	private readonly connection: Connection;
 
 	constructor(connection: Connection) {
@@ -11,7 +13,7 @@ export class HttpRemote implements Remote {
 	}
 
 	async list(): Promise<NoteSummary[]> {
-		return (await this.call({ type: "list", request: { ignoreFile: true, textFiles: true } })) as NoteSummary[];
+		return (await this.call({ type: "list", request: { ignoreFile: true, textFiles: true, attachments: true } })) as NoteSummary[];
 	}
 
 	async features(): Promise<Feature[]> {
@@ -20,6 +22,22 @@ export class HttpRemote implements Remote {
 
 	async sync(request: SyncRequest): Promise<SyncReply> {
 		return (await this.call({ type: "sync", request })) as SyncReply;
+	}
+
+	async attachments(): Promise<Attachment[]> {
+		return (await this.call({ type: "attachments", request: undefined })) as Attachment[];
+	}
+
+	async setAttachment(change: AttachmentChange): Promise<AttachmentReply> {
+		return (await this.call({ type: "setAttachment", request: change })) as AttachmentReply;
+	}
+
+	upload(hash: string, data: Bytes): Promise<void> {
+		return upload(this.connection, hash, data);
+	}
+
+	download(hash: string): Promise<Bytes> {
+		return download(this.connection, hash);
 	}
 
 	private async call(call: Call): Promise<unknown> {

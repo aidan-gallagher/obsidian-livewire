@@ -39,15 +39,23 @@ Every device has the whole vault, so you can read and edit everything without a 
 
 It also notices edits made while Obsidian was closed, or by another app. It compares the file with the last version it synced, and treats the difference as something you typed.
 
+## Pictures and other files
+
+A picture has no letters to merge, so Livewire sends the whole file. If two devices changed the same one, you get both versions, and one has "conflict" in its name.
+
+Livewire recognises a file by its content. Moving a picture, or having it twice, uploads nothing. Pictures in the note you have open arrive first.
+
+Files over 50 MB stay on their device, and so do hidden files such as Obsidian's own settings.
+
 ## Where everything is kept
 
 | Place | What's there |
 | --- | --- |
-| Your vault, on each device | Your notes, as ordinary Markdown files |
+| Your vault, on each device | Your notes, as ordinary Markdown files, and everything else in the vault |
 | Obsidian's app data, on each device | The device's login, and a record of what has synced. It's outside the vault, so it doesn't end up in your backups or in git |
-| Your server | The text of each note, recent changes to it, and a list of your devices |
+| Your server | The text of each note, recent changes to it, your other files, and a list of your devices |
 
-The server runs in your own Cloudflare account. Each vault gets its own [Durable Object](https://developers.cloudflare.com/durable-objects/), which is a small server with its own database. It goes to sleep when nothing is happening.
+The server runs in your own Cloudflare account. Each vault gets its own [Durable Object](https://developers.cloudflare.com/durable-objects/), which is a small server with its own database. It goes to sleep when nothing is happening. Pictures and other files are in an [R2](https://developers.cloudflare.com/r2/) bucket next to it.
 
 Livewire has no analytics. The plugin talks to your server and nothing else.
 

@@ -10,6 +10,8 @@ export default defineConfig(({ mode }) => ({
 		env: {
 			// Left out of real deploys: a server without this key could not be deployed.
 			SERVER_KEY: mode !== "production" && bindings.secret(),
+			// The first deploy makes the bucket, because it has no name here.
+			FILES: bindings.r2(),
 		},
 		exports: {
 			Server: exports.durableObject({ storage: "sqlite" }),

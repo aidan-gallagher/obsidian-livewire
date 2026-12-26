@@ -25,6 +25,11 @@ const INSTRUCTIONS = `My notes are Markdown files in the "notes" folder. Run "${
 		<p>You start your own server once, then connect each device to it. You need <a href="https://obsidian.md">Obsidian</a>, plus free <a href="https://dash.cloudflare.com/sign-up">Cloudflare</a> and <a href="https://github.com/signup">GitHub</a> accounts.</p>
 
 		<ol class="steps">
+			<Step tick title="Turn on file storage">
+				<p>Livewire keeps pictures and other files in R2, which is Cloudflare's file storage. You turn it on once for your account.</p>
+				<p>Cloudflare asks for a way to pay, but the first 10 GB are free.</p>
+				<p><a class="button" href="https://dash.cloudflare.com/?to=/:account/r2/overview" target="_blank" rel="noopener">Turn on R2</a></p>
+			</Step>
 			<Step tick title="Start your server">
 				<p>Press the button and sign in. Keep the settings it suggests. Cloudflare copies Livewire into your GitHub account and puts it online.</p>
 				<p><a class="button" href={`https://deploy.workers.cloudflare.com/?url=https://github.com/${REPO}`} target="_blank" rel="noopener">Deploy to Cloudflare</a></p>

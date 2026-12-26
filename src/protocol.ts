@@ -32,6 +32,28 @@ export interface SyncReply {
 	taken?: string;
 }
 
+/** A file whose edits cannot be merged, such as a picture. Its content is uploaded on its own, and found by its hash. */
+export interface Attachment {
+	id: string;
+	path: string;
+	version: number;
+	/** The SHA-256 of its content, or null if the file was deleted. */
+	hash: string | null;
+}
+
+/** `version` is the one this device last saw. If the server has another by now, nothing is saved. */
+export type AttachmentChange = Attachment;
+
+export interface AttachmentReply {
+	saved: boolean;
+	/** What the server has now, if anything. */
+	attachment: Attachment | null;
+	/** Nothing was saved, because the content has to be uploaded first. */
+	needsContent?: boolean;
+	/** Nothing was saved, because this other file already has the new one's path. */
+	taken?: Attachment;
+}
+
 /** What a device needs to reach its vault. The token is secret. */
 export interface Connection {
 	server: string;
@@ -50,7 +72,7 @@ export interface Device {
 }
 
 /** What a server can do besides syncing notes. A server is not updated along with the plugin, so devices have to ask. */
-export type Feature = "ignoreFile" | "textFiles";
+export type Feature = "ignoreFile" | "textFiles" | "attachments";
 
 /** Each kind of request a device can make, with what it sends and what it gets back. */
 export interface Calls {
@@ -58,6 +80,8 @@ export interface Calls {
 	list: { request: Partial<Record<Feature, true>> | undefined; result: NoteSummary[] };
 	features: { request: undefined; result: Feature[] };
 	sync: { request: SyncRequest; result: SyncReply };
+	attachments: { request: undefined; result: Attachment[] };
+	setAttachment: { request: AttachmentChange; result: AttachmentReply };
 	/** Makes a code that lets one more device join, once, within ten minutes. */
 	invite: { request: undefined; result: string };
 	/** The same, for the first device of a new, empty vault on this server. */
@@ -88,6 +112,7 @@ export type ServerMessage =
 	| { type: "update"; note: string; version: number; update: string | null }
 	/** The ignore file changed, so other notes may have to be synced now. */
 	| { type: "ignoreFile" }
+	| { type: "attachment"; attachment: Attachment }
 	| { type: "cursor"; note: string; update: string };
 
 /** Says which notes do not sync, with the same rules as `.gitignore`. It syncs like a note, and is the only hidden file that does. */
@@ -104,20 +129,23 @@ const TEXT_TYPES = new Set(
 	yml yaml toml ini cfg conf`.split(/\s+/),
 );
 export const MAX_TEXT_BYTES = 5_000_000;
+/** A device holds a whole file in memory while it syncs, and phones do not have much. */
+export const MAX_ATTACHMENT_BYTES = 50_000_000;
 
 /** The other text files came later, so not every plugin and server can sync them. */
 export const isNote = (path: string): boolean => path.endsWith(".md");
 
+/** Whether a file syncs as text, and so merges. */
+export const isSyncable = (path: string): boolean => path === IGNORE_FILE || (isText(path) && isSafe(path));
+
+/** Whether a file syncs as a whole. */
+export const isAttachment = (path: string): boolean => path !== IGNORE_FILE && !isText(path) && isSafe(path);
+
+const isText = (path: string): boolean => TEXT_TYPES.has(splitName(path)[1].slice(1).toLowerCase());
+
 /** Paths come from other devices, so they must never reach outside the vault or into hidden folders. */
-export function isSyncable(path: string): boolean {
-	if (path === IGNORE_FILE) return true;
-	const [, type] = splitName(path);
-	return (
-		TEXT_TYPES.has(type.slice(1).toLowerCase()) &&
-		path.length <= 1000 &&
-		!path.includes("\\") &&
-		path.split("/").every((part) => part !== "" && !part.startsWith("."))
-	);
+function isSafe(path: string): boolean {
+	return path.length <= 1000 && !path.includes("\\") && path.split("/").every((part) => part !== "" && !part.startsWith("."));
 }
 
 /** Adds a suffix to a file's name: `a/b.md` becomes `a/b suffix.md`. A second ignore file becomes a note, where it can be seen. */

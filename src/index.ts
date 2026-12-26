@@ -1,9 +1,9 @@
 import { MIN_KEY_LENGTH } from "./auth.ts";
 import { homePage, pairPage } from "./pages.ts";
-import { API, REMOVED, SOCKET_PROTOCOL } from "./protocol.ts";
+import { API, MAX_ATTACHMENT_BYTES, REMOVED, SOCKET_PROTOCOL } from "./protocol.ts";
 import type { Call } from "./protocol.ts";
 import { serverAuth, theServer } from "./server.ts";
-import { deviceName } from "./vault.ts";
+import { contentKey, deviceName, isHash } from "./vault.ts";
 
 export { Server } from "./server.ts";
 export { Vault } from "./vault.ts";
@@ -37,7 +37,18 @@ export default {
 		}
 
 		const [vault, action, ...rest] = pathname.slice(API.length + 1).split("/");
-		if (!pathname.startsWith(`${API}/`) || !vault || !action || rest.length > 0) return new Response("Not found", { status: 404 });
+		if (!pathname.startsWith(`${API}/`) || !vault || !action) return new Response("Not found", { status: 404 });
+
+		if (action === "files" && rest.length === 1) {
+			const response = request.method === "OPTIONS" ? new Response(null, { status: 204 }) : await answerFile(request, env, ctx, vault, rest[0]!);
+			// Obsidian's web view counts as a website of its own. The token decides who gets in.
+			response.headers.set("Access-Control-Allow-Origin", "*");
+			response.headers.set("Access-Control-Allow-Headers", "Authorization");
+			response.headers.set("Access-Control-Allow-Methods", "GET, PUT");
+			response.headers.set("Access-Control-Max-Age", "86400");
+			return response;
+		}
+		if (rest.length > 0) return new Response("Not found", { status: 404 });
 
 		if (action === "join" && request.method === "POST") {
 			const { code, device } = await readJson(request);
@@ -48,7 +59,7 @@ export default {
 		}
 
 		if (action === "call" && request.method === "POST") {
-			const device = await auth.deviceOf(vault, request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "");
+			const device = await auth.deviceOf(vault, bearer(request));
 			const reply = device && (await ctx.exports.Vault.getByName(vault).call(device, (await readJson(request)) as unknown as Call));
 			return reply ? Response.json(reply) : refuse("This device is not connected to the vault");
 		}
@@ -69,6 +80,34 @@ export default {
 		return new Response("Not found", { status: 404 });
 	},
 } satisfies ExportedHandler<Cloudflare.Env>;
+
+/** Stores or returns the content of an attachment. Goes past the vault's Durable Object, which would have to hold all of it in memory. */
+async function answerFile(request: Request, env: Cloudflare.Env, ctx: ExecutionContext, vault: string, hash: string): Promise<Response> {
+	const device = await (await serverAuth(env, ctx.exports)).deviceOf(vault, bearer(request));
+	const theVault = ctx.exports.Vault.getByName(vault);
+	if (!device || !(await theVault.hasDevice(device))) return refuse("This device is not connected to the vault");
+	if (!isHash(hash)) return new Response("Not found", { status: 404 });
+	const key = contentKey(vault, hash);
+
+	if (request.method === "PUT") {
+		const size = Number(request.headers.get("Content-Length") ?? NaN);
+		if (!(size <= MAX_ATTACHMENT_BYTES)) return Response.json({ error: "The file is too large" }, { status: 413 });
+		try {
+			// The bucket refuses content that does not match its hash.
+			await env.FILES.put(key, size === 0 ? "" : request.body, { sha256: hash });
+		} catch (error) {
+			return Response.json({ error: String(error) }, { status: 400 });
+		}
+		await theVault.addContent(hash);
+		return Response.json({ result: null });
+	}
+
+	const file = request.method === "GET" && (await env.FILES.get(key));
+	if (!file) return Response.json({ error: "The server does not have this file" }, { status: 404 });
+	return new Response(file.body, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(file.size) } });
+}
+
+const bearer = (request: Request) => request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
 
 /** Anything that is not a JSON object counts as an empty one, which is then refused for what it lacks. */
 async function readJson(request: Request): Promise<Record<string, unknown>> {

@@ -2,8 +2,9 @@ import { fromBase64, toBase64 } from "lib0/buffer";
 import { uuidv4 } from "lib0/random";
 import * as Y from "yjs";
 
-import { IGNORE_FILE, isNote, isSyncable, UNKNOWN_CALL, withSuffix } from "../src/protocol.ts";
+import { IGNORE_FILE, isNote, isSyncable, UNKNOWN_CALL } from "../src/protocol.ts";
 import type { Feature, NoteSummary, SyncReply, SyncRequest } from "../src/protocol.ts";
+import { conflictPath } from "./conflict.ts";
 import { IgnoreRules, joinRules } from "./ignore.ts";
 import { Note, REMOTE } from "./note.ts";
 import type { NoteRecord } from "./note.ts";
@@ -670,11 +671,4 @@ class Taken extends Error {
 		super("The path is taken");
 		this.id = id;
 	}
-}
-
-let copies = 0;
-
-function conflictPath(path: string): string {
-	const stamp = new Date().toISOString().slice(0, 19).replace("T", " ").replaceAll(":", "");
-	return withSuffix(path, `(conflict ${stamp}${copies++ ? ` ${copies}` : ""})`);
 }

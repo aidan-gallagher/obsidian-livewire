@@ -22,7 +22,8 @@ export async function startServer(key: string, ...plugins: Plugin[]): Promise<{ 
 		configFile: false,
 		cacheDir,
 		plugins: [...plugins, cloudflare({ persistState: false, inspectorPort: false })],
-		server: { host: "127.0.0.1", port: 8798 },
+		// Otherwise Vite answers for the Worker when a browser asks whether it may send a request.
+		server: { host: "127.0.0.1", port: 8798, cors: false },
 		logLevel: "warn",
 	});
 	await server.listen();

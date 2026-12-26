@@ -1,6 +1,7 @@
-import { Notice, Platform, Plugin, requestUrl } from "obsidian";
+import { Notice, Platform, Plugin, requestUrl, TFile } from "obsidian";
 import type { TAbstractFile } from "obsidian";
 
+import { Attachments } from "../client/attachments.ts";
 import { Engine, OutdatedServer } from "../client/engine.ts";
 import { LiveRemote } from "../client/live.ts";
 import { checkInvitation, createVault, joinVault, leaveVault } from "../client/pairing.ts";
@@ -8,7 +9,7 @@ import type { Invitation, Post } from "../client/pairing.ts";
 import type { Connection } from "../src/protocol.ts";
 import { Editors, editorSlot, isBound, unbind } from "./editors.ts";
 import { confirmPairing, SettingsTab } from "./settings.ts";
-import { DatabaseStore, loadSettings, saveSettings, vaultFiles } from "./storage.ts";
+import { AttachmentDatabase, DatabaseStore, loadSettings, missingLinks, saveSettings, vaultFiles } from "./storage.ts";
 import { trackViews } from "./views.ts";
 
 interface Settings {
@@ -21,9 +22,10 @@ export type Status = "Not connected" | "Offline" | "Syncing" | "Synced" | "Error
 
 interface Session {
 	engine: Engine;
+	attachments: Attachments;
 	editors: Editors;
 	live: LiveRemote;
-	store: DatabaseStore;
+	stores: { close(): Promise<void> }[];
 }
 
 /** Where version 0.1 kept its settings. */
@@ -79,7 +81,11 @@ export default class Livewire extends Plugin {
 
 		const { vault, workspace } = this.app;
 		workspace.onLayoutReady(() => {
-			const changed = (file: TAbstractFile) => void this.session?.engine.fileChanged(file.path);
+			const changed = (file: TAbstractFile) => {
+				if (!(file instanceof TFile)) return;
+				void this.session?.engine.fileChanged(file.path);
+				void this.session?.attachments.fileChanged(file.path);
+			};
 			this.registerEvent(vault.on("create", changed));
 			this.registerEvent(
 				vault.on("modify", (file) => {
@@ -89,12 +95,20 @@ export default class Livewire extends Plugin {
 			);
 			this.registerEvent(
 				vault.on("rename", (file, from) => {
+					if (!(file instanceof TFile)) return;
 					void this.session?.engine.fileRenamed(from, file.path);
+					void this.session?.attachments.fileRenamed(from, file.path);
 					// It may have moved to where notes are ignored, or back.
 					this.session?.editors.refresh();
 				}),
 			);
-			this.registerEvent(vault.on("delete", (file) => void this.session?.engine.fileDeleted(file.path)));
+			this.registerEvent(
+				vault.on("delete", (file) => {
+					if (!(file instanceof TFile)) return;
+					void this.session?.engine.fileDeleted(file.path);
+					void this.session?.attachments.fileDeleted(file.path);
+				}),
+			);
 			const refresh = () => this.session?.editors.refresh();
 			this.registerEvent(workspace.on("layout-change", refresh));
 			this.registerEvent(workspace.on("file-open", refresh));
@@ -112,7 +126,12 @@ export default class Livewire extends Plugin {
 
 	/** Files that stay on this device, and why. */
 	get notSynced(): ReadonlyMap<string, string> {
-		return this.session?.engine.notSynced ?? new Map();
+		return new Map([...(this.session?.engine.notSynced ?? []), ...(this.session?.attachments.notSynced ?? [])]);
+	}
+
+	/** How many attachments still have to be brought up to date. */
+	get filesLeft(): number {
+		return this.session?.attachments.left ?? 0;
 	}
 
 	async join(invitation: Invitation): Promise<void> {
@@ -185,17 +204,30 @@ export default class Livewire extends Plugin {
 			},
 			onUpdate: (note, version, update) => void engine.receive(note, version, update),
 			onIgnoreFile: () => void this.syncAll(),
+			onAttachment: (attachment) => void attachments.receive(attachment),
 			onCursor: (note, update) => editors.receiveCursor(note, update),
 		});
+		const files = vaultFiles(this.app);
 		const store = new DatabaseStore(this.app, connection);
 		const engine = new Engine({
-			files: vaultFiles(this.app),
+			files: files.text,
 			store,
 			remote: live,
 			onIgnoreFile: () => {
 				editors.refresh();
 				if (this.status !== "Offline") void this.syncAll();
 			},
+			onError,
+		});
+		const attachmentStore = new AttachmentDatabase(this.app, connection);
+		const attachments = new Attachments({
+			files: files.attachments,
+			store: attachmentStore,
+			remote: live,
+			ignores: (path) => engine.ignores(path),
+			checkRules: () => engine.checkRules(),
+			wanted: () => missingLinks(this.app),
+			onProgress: () => this.setStatus(this.status),
 			onError,
 		});
 		const editors = new Editors({
@@ -206,10 +238,10 @@ export default class Livewire extends Plugin {
 			onError,
 		});
 
-		const session = { engine, editors, live, store };
+		const session = { engine, attachments, editors, live, stores: [store, attachmentStore] };
 		this.session = session;
 		this.setStatus("Offline");
-		await engine.start();
+		await Promise.all([engine.start(), attachments.start()]);
 		if (this.session !== session) return;
 		live.connect();
 		editors.refresh();
@@ -221,7 +253,8 @@ export default class Livewire extends Plugin {
 		this.session = undefined;
 		session.editors.stop();
 		session.live.close();
-		void session.engine.settled().then(() => session.store.close());
+		session.attachments.stop();
+		void Promise.all([session.engine.settled(), session.attachments.settled()]).then(() => session.stores.map((store) => store.close()));
 	}
 
 	async syncAll(): Promise<void> {
@@ -230,6 +263,9 @@ export default class Livewire extends Plugin {
 		this.setStatus("Syncing");
 		try {
 			await session.engine.syncAll();
+			// These can take a while, and notes sync live in the meantime.
+			if (this.session === session) session.editors.refresh();
+			await session.attachments.syncAll();
 		} catch (error) {
 			// Losing the connection halfway is not an error: everything is synced again after reconnecting.
 			if (this.session === session && this.status !== "Offline") {
@@ -240,12 +276,12 @@ export default class Livewire extends Plugin {
 		}
 		if (this.session !== session) return;
 		if (this.status === "Syncing") this.setStatus("Synced");
-		session.editors.refresh();
 	}
 
 	private setStatus(status: Status): void {
 		this.status = status;
-		this.statusBar?.setText(`Sync: ${status}`);
+		const { filesLeft } = this;
+		this.statusBar?.setText(`Sync: ${status}${status === "Syncing" && filesLeft ? `, ${filesLeft} files left` : ""}`);
 		this.settingsTab.refresh();
 	}
 }

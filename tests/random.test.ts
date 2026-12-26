@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { HttpRemote } from "../client/http.ts";
 import { IGNORE_FILE } from "../src/protocol.ts";
 import { Device, sleep } from "./device.ts";
 import { newVault, paths as serverPaths } from "./vault.ts";
@@ -11,8 +12,10 @@ const FROM = Number(process.env.RANDOM_FROM ?? 1);
 const STEPS = 40;
 /** From this number on, a step restarts the device or does nothing. */
 const RESTART = 0.9;
-/** Notes in `ignored/` stay on their device, so a note that moves there is deleted from the others. */
-const PATHS = ["a.md", "b.md", "c.txt", "d/a.md", "d/b.md", "ignored/a.md", "ignored/b.md"];
+/** Files in `ignored/` stay on their device, so one that moves there is deleted from the others. */
+const TEXT = ["a.md", "b.md", "c.txt", "d/a.md", "d/b.md", "ignored/a.md", "ignored/b.md"];
+/** Edits to these replace the whole file. */
+const WHOLE = ["a.png", "b.png", "c.json", "d/a.png", "d/b.png", "ignored/a.png", "ignored/b.png"];
 
 /** Gives the same numbers for the same seed (mulberry32). */
 function numbers(seed: number): () => number {
@@ -32,11 +35,14 @@ const view = (device: Device) => Object.fromEntries([...device.files].filter(([p
 describe.runIf(RUNS > 0)("three devices doing anything at any time", () => {
 	const seeds = Array.from({ length: RUNS }, (_, index) => FROM + index);
 
-	it.concurrent.each(seeds)("end up the same and lose nothing (seed %i)", { timeout: 120_000 }, async (seed) => {
+	it.concurrent.each(seeds)("end up the same and lose no text (seed %i)", { timeout: 120_000 }, (seed) => run(seed, TEXT));
+	it.concurrent.each(seeds)("end up the same and lose no attachments (seed %i)", { timeout: 120_000 }, (seed) => run(seed, WHOLE));
+
+	async function run(seed: number, PATHS: string[]): Promise<void> {
 		const random = numbers(seed);
 		const pick = <T>(list: T[]): T => list[Math.floor(random() * list.length)]!;
 		const vault = await newVault();
-		const devices = [new Device(vault, { "a.md": `${"0".repeat(20)}\n`, [IGNORE_FILE]: "ignored/\n" }), new Device(vault), new Device(vault)];
+		const devices = [new Device(vault, { [PATHS[0]!]: `${"0".repeat(20)}\n`, [IGNORE_FILE]: "ignored/\n" }), new Device(vault), new Device(vault)];
 		for (const device of devices) await device.online();
 		const online = new Set(devices);
 		/** The lines that nobody removed, by editing or by deleting a note. */
@@ -51,7 +57,13 @@ describe.runIf(RUNS > 0)("three devices doing anything at any time", () => {
 				const path = pick(paths.length > 0 && random() < 0.7 ? paths : PATHS);
 				const lines = (device.files.get(path) ?? "").split("\n");
 				const at = Math.floor(random() * lines.length);
-				if (lines[at] && random() < 0.25) {
+				if (PATHS === WHOLE) {
+					const letter = LETTERS[added++]!;
+					log(`replaces ${path} by ${letter}`);
+					for (const line of written(lines.join("\n"))) kept.delete(line);
+					kept.add(letter.repeat(20));
+					lines.splice(0, lines.length, letter.repeat(20));
+				} else if (lines[at] && random() < 0.25) {
 					log(`removes ${lines[at][0]} from ${path}`);
 					kept.delete(lines[at]);
 					lines.splice(at, 1);
@@ -111,7 +123,8 @@ describe.runIf(RUNS > 0)("three devices doing anything at any time", () => {
 		const repeated = Object.entries(first!).filter(([, text]) => new Set(written(text)).size < written(text).length);
 		for (const device of devices) device.offline();
 		for (const other of others) expect(other, steps.join("\n")).toEqual(first);
-		expect((await serverPaths(vault)).sort(), steps.join("\n")).toEqual(Object.keys(first!).sort());
+		const attachments = (await new HttpRemote(vault).attachments()).filter(({ hash }) => hash !== null).map(({ path }) => path);
+		expect([...(await serverPaths(vault)), ...attachments].sort(), steps.join("\n")).toEqual(Object.keys(first!).sort());
 		expect({ lost, repeated }, steps.join("\n")).toEqual({ lost: [], repeated: [] });
-	});
+	}
 });

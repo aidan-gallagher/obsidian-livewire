@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -84,6 +84,34 @@ it("syncs text files, and says which it left out", async () => {
 	await livewire("sync", first);
 	expect(await readFile(join(first, "marked.md"), "utf8")).toBe("note\nmore\n");
 	expect(await readFile(join(first, "old.txt"), "latin1")).toBe("caf\xe9");
+});
+
+it("syncs pictures and other files", async () => {
+	const vault = await newVault();
+	const [first, second] = [join(folder, "files"), join(folder, "files copy")];
+	for (const path of [first, second]) await livewire("pair", path, invitationLink({ ...vault, code: await invite(vault) }));
+	const picture = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 255, 128]);
+	await mkdir(join(first, "deep/er"), { recursive: true });
+	for (const name of ["a.png", "deep/er/b.png", "gone.pdf", "both.png"]) await writeFile(join(first, name), Buffer.concat([picture, Buffer.from(name)]));
+	await livewire("sync", first);
+	await livewire("sync", second);
+	expect(await readFile(join(second, "deep/er/b.png"))).toEqual(Buffer.concat([picture, Buffer.from("deep/er/b.png")]));
+
+	await rename(join(second, "deep/er/b.png"), join(second, "b.png"));
+	for (const path of ["deep", "gone.pdf"]) await rm(join(second, path), { recursive: true });
+	await writeFile(join(second, "both.png"), "second");
+	await writeFile(join(first, "both.png"), "first");
+	// Found by its time alone.
+	await writeFile(join(second, "a.png"), Buffer.concat([picture, Buffer.from("b.png")]));
+	await utimes(join(second, "a.png"), new Date(), new Date(Date.now() - 60_000));
+	for (const path of [second, first, second]) expect((await livewire("sync", path)).stderr).toBe("");
+	const names = async (path: string) => (await readdir(path)).filter((name) => !name.startsWith(".")).sort();
+	const found = await names(first);
+	expect(found).toEqual(await names(second));
+	expect(found.filter((name) => !name.includes("conflict"))).toEqual(["a.png", "b.png", "both.png"]);
+	expect(await readFile(join(first, "both.png"), "utf8")).toBe("second");
+	expect(await readFile(join(second, found.find((name) => name.includes("conflict"))!), "utf8")).toBe("first");
+	expect(await readFile(join(first, "a.png"))).toEqual(Buffer.concat([picture, Buffer.from("b.png")]));
 });
 
 it("is listed once when a folder is paired again", async () => {

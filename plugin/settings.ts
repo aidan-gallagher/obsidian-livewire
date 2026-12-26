@@ -162,12 +162,9 @@ export class SettingsTab extends PluginSettingTab {
 	private showConnected(connection: Connection): void {
 		const group = this.addGroup();
 		const status = new Setting(group);
-		const notSynced = new Setting(group);
-		this.drawStatus = () => {
-			this.showStatus(status);
-			this.showNotSynced(notSynced);
-		};
+		this.drawStatus = () => this.showStatus(status);
 		this.drawStatus();
+		void this.watchNotSynced(new Setting(group));
 
 		const add = this.addGroup("Add a device");
 		new Setting(add)
@@ -197,8 +194,10 @@ export class SettingsTab extends PluginSettingTab {
 				"Your notes are up to date",
 				others > 0 ? `Syncing with ${others} other ${others === 1 ? "device" : "devices"}.` : "Add another device to see your notes there too.",
 			],
-			Syncing: ["refresh-cw", "--text-muted", "Syncing your notes…", ""],
-			Error: ["triangle-alert", "--text-error", "Some notes did not sync", "They are safe on this device."],
+			Syncing: plugin.filesLeft
+				? ["refresh-cw", "--text-muted", "Syncing pictures and other files…", `${plugin.filesLeft} left. Your notes already sync.`]
+				: ["refresh-cw", "--text-muted", "Syncing your notes…", ""],
+			Error: ["triangle-alert", "--text-error", "Some files did not sync", "They are safe on this device."],
 			"Outdated server": ["triangle-alert", "--text-error", "Update your server", "It's too old for some of your files. Until you update it, they won't sync."],
 			Offline: ["cloud-off", "--text-muted", navigator.onLine ? "Connecting to your server…" : "You're offline", "Changes are saved here, and sync once you're connected."],
 			"Not connected": ["cloud-off", "--text-muted", "Not connected", ""],
@@ -212,15 +211,21 @@ export class SettingsTab extends PluginSettingTab {
 		if (plugin.status === "Outdated server") row.addButton((button) => button.setButtonText("Show me how").onClick(() => window.open(UPDATE_GUIDE)));
 	}
 
-	private showNotSynced(row: Setting): void {
-		const files = [...this.plugin.notSynced];
-		row.settingEl.toggle(files.length > 0);
-		row.setName(files.length === 1 ? "One file doesn't sync" : `${files.length} files don't sync`).setDesc(
-			createFragment((list) => {
-				for (const [path, reason] of files.slice(0, MAX_LISTED)) list.createDiv({ text: `${path}: ${reason}` });
-				if (files.length > MAX_LISTED) list.createDiv({ text: `And ${files.length - MAX_LISTED} more` });
-			}),
-		);
+	private async watchNotSynced(row: Setting): Promise<void> {
+		let drawn: string | undefined;
+		for (; row.settingEl.isConnected; await sleep(REFRESH_MS)) {
+			const files = [...this.plugin.notSynced];
+			const drawing = JSON.stringify(files);
+			if (drawing === drawn) continue;
+			drawn = drawing;
+			row.settingEl.toggle(files.length > 0);
+			row.setName(files.length === 1 ? "One file doesn't sync" : `${files.length} files don't sync`).setDesc(
+				createFragment((list) => {
+					for (const [path, reason] of files.slice(0, MAX_LISTED)) list.createDiv({ text: `${path}: ${reason}` });
+					if (files.length > MAX_LISTED) list.createDiv({ text: `And ${files.length - MAX_LISTED} more` });
+				}),
+			);
+		}
 	}
 
 	/** Shows a link that adds one device, and says so once a device has used it. */
