@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
+import * as Y from "yjs";
 
-import { Note } from "../client/note.ts";
+import { Note, REMOTE } from "../client/note.ts";
 import type { Connection } from "../src/protocol.ts";
 import { Device, sleep, until } from "./device.ts";
 import { call, newVault, paths as serverPaths } from "./vault.ts";
@@ -84,6 +85,31 @@ describe("merging a file change into a note that moved on", () => {
 		expect(merge("one\ntwo\n", "one\ntwo\nthree\n", "two\n")).toBe("two\nthree\n");
 		expect(merge("a b c", "a c", "a b c d")).toBe("a c d");
 		expect(merge("", "remote", "local")).toMatch(/^(remotelocal|localremote)$/);
+	});
+
+	it("does not repeat a short line that both changes left alone", () => {
+		const merged = merge("milk\na line that goes away\n", "from the phone\nmilk\nalso from the phone\na line that goes away\n", "from the laptop\nmilk\n");
+		expect(merged.split("\n").sort()).toEqual(["", "also from the phone", "from the laptop", "from the phone", "milk"]);
+	});
+
+	it("does not repeat a short line that two devices edited around while offline", () => {
+		const [laptop, phone] = [new Note("a"), new Note("a")];
+		laptop.edit("the first line\nmilk\nthe last line\n");
+		Y.applyUpdate(phone.doc, Y.encodeStateAsUpdate(laptop.doc), REMOTE);
+		laptop.edit("laptop above\nmilk\nlaptop below\n");
+		phone.edit("phone above\nmilk\nphone below\n");
+		Y.applyUpdate(phone.doc, Y.encodeStateAsUpdate(laptop.doc), REMOTE);
+		expect(phone.text.match(/milk/g)).toHaveLength(1);
+	});
+
+	it("handles notes with more different lines than there are characters", () => {
+		for (const count of [60_000, 70_000]) {
+			const lines = Array.from({ length: count }, (_, index) => `line ${index}\n`);
+			const before = lines.join("");
+			expect(merge(before, `phone\n${before}`, `${before}laptop\n`) === `phone\n${before}laptop\n`).toBe(true);
+			const changed = lines.with(count - 5, "changed\n").toSpliced(10, 1).join("");
+			expect(merge(before, before, changed) === changed).toBe(true);
+		}
 	});
 
 	it("matches the new text exactly when nothing else changed", () => {

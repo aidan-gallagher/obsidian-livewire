@@ -19,6 +19,11 @@ export interface NoteRecord {
 /** Marks edits that came from the server, so they are not sent back. */
 export const REMOTE = "remote";
 
+/** These characters only mean something in pairs, so they cannot stand for a line. */
+const SURROGATES = 0xd800;
+const SURROGATE_COUNT = 0x800;
+const MAX_LINES = 0x10000 - SURROGATE_COUNT;
+
 export class Note {
 	readonly id: string;
 	readonly doc = new Y.Doc();
@@ -73,7 +78,7 @@ export class Note {
 		const positions = trace(before, this.text);
 		const changes: { at: number; insert: string; remove: number }[] = [];
 		let index = 0;
-		for (const [kind, part] of phrases(before, after)) {
+		for (const [kind, part] of compare(before, after)) {
 			if (kind === diff.INSERT) changes.push({ at: index, insert: part, remove: 0 });
 			if (kind === diff.DELETE) changes.push({ at: index, insert: "", remove: part.length });
 			if (kind !== diff.INSERT) index += part.length;
@@ -101,9 +106,45 @@ export class Note {
 	}
 }
 
-/** Compares by phrase. Letter by letter, two versions share letters by chance, and merges garble words. */
+/**
+ * Compares by line, then by phrase within the lines that changed. By phrase alone, a short line between two edits counts as
+ * replaced, and appears twice when two devices both edit around it.
+ */
+function compare(before: string, after: string): [number, string][] {
+	const parts: [number, string][] = [];
+	let removed = "";
+	let added = "";
+	const flush = () => {
+		if (removed || added) parts.push(...phrases(removed, added));
+		removed = added = "";
+	};
+	for (const [kind, part] of lines(before, after)) {
+		if (kind === diff.DELETE) removed += part;
+		else if (kind === diff.INSERT) added += part;
+		else {
+			flush();
+			parts.push([kind, part]);
+		}
+	}
+	flush();
+	return parts;
+}
+
+/** Letter by letter, two versions share letters by chance, and merges garble words. */
 function phrases(before: string, after: string): [number, string][] {
 	return diff(before, after, undefined, true);
+}
+
+/** Has the library compare lines, by writing each as one character. */
+function lines(before: string, after: string): [number, string][] {
+	const all = [before, after].map((text) => text.match(/[^\n]*\n|[^\n]+/g) ?? []);
+	const different = [...new Set(all.flat())];
+	if (different.length > MAX_LINES) return [[diff.DELETE, before], [diff.INSERT, after]];
+
+	const characters = new Map(different.map((line, index) => [line, String.fromCharCode(index < SURROGATES ? index : index + SURROGATE_COUNT)]));
+	const originals = new Map([...characters].map(([line, character]) => [character, line]));
+	const [from, to] = all.map((text) => text.map((line) => characters.get(line)).join(""));
+	return diff(from!, to!).map(([kind, part]) => [kind, [...part].map((character) => originals.get(character)).join("")]);
 }
 
 /** Finds where each character of `before` is in `after`, and whether it is still there. */
@@ -111,7 +152,7 @@ function trace(before: string, after: string): { at: number[]; kept: boolean[] }
 	const at: number[] = [];
 	const kept: boolean[] = [];
 	let index = 0;
-	for (const [kind, part] of phrases(before, after)) {
+	for (const [kind, part] of compare(before, after)) {
 		for (let i = 0; kind !== diff.INSERT && i < part.length; i++) {
 			at.push(kind === diff.EQUAL ? index + i : index);
 			kept.push(kind === diff.EQUAL);
