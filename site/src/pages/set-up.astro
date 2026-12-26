@@ -6,12 +6,6 @@ import Step from "../components/Step.astro";
 import Page from "../layouts/Page.astro";
 
 const REPO = "aidan-gallagher/obsidian-livewire";
-const SERVER = `git clone https://github.com/${REPO}
-cd obsidian-livewire
-npm install
-npx cf auth login
-npm run --silent key
-npm run deploy -- --secrets-file ~/.config/obsidian-livewire/secrets.json`;
 const PAIR = `curl -LO https://github.com/${REPO}/releases/latest/download/livewire.mjs
 node livewire.mjs pair notes 'your link' --name Agent`;
 const SYNC = "node livewire.mjs sync notes";
@@ -71,35 +65,6 @@ const INSTRUCTIONS = `My notes are Markdown files in the "notes" folder. Run "${
 			</Step>
 		</ol>
 		<p class="finished" role="status"></p>
-
-		<details>
-			<summary>Set up the server from a terminal instead</summary>
-			<p>This replaces steps 1 and 2, and doesn't need a GitHub account. You need Node.js 22.18 or later.</p>
-			<Commands text={SERVER} />
-			<p>The fifth command makes your key and prints it. The last one prints your server's address. Use both in step 4.</p>
-		</details>
-		<details>
-			<summary>If something goes wrong</summary>
-			<dl>
-				<dt>“Unrecognized URI action: livewire”</dt>
-				<dd>Livewire isn't installed or turned on in the vault that's open. Plugins are separate for each vault. Check <b>Settings → Community plugins</b>.</dd>
-				<dt>“This pairing link was already used or has expired”</dt>
-				<dd>A QR code or link works once, for ten minutes. Press <b>Show QR code</b> or <b>Show link</b> again for a new one.</dd>
-				<dt>A device stopped syncing</dt>
-				<dd>Open <b>Settings → Livewire</b> on it, which says what is wrong. If it asks whether you already use Livewire, connect it again with a new QR code or link. Its notes aren't affected.</dd>
-			</dl>
-			<p>For anything else, <a href={`https://github.com/${REPO}/issues`}>open an issue on GitHub</a>.</p>
-		</details>
-		<details>
-			<summary>What it can't do yet</summary>
-			<ul>
-				<li><b>Only notes sync.</b> Pictures, PDFs and other files stay on the device they're on.</li>
-				<li><b>There's no version history.</b> You can't go back to how a note was yesterday.</li>
-				<li><b>Your server can read your notes.</b> They're encrypted on the way there, but not end to end.</li>
-				<li><b>Your server doesn't update itself.</b> BRAT updates the plugin, but your copy of the server stays as it is until you update it.</li>
-				<li><b>It's had little use so far.</b> Automated tests run it on three copies of Obsidian. In real life it's been used on one laptop and one phone.</li>
-			</ul>
-		</details>
 	</section>
 
 	<section class="wide way" id="agent">

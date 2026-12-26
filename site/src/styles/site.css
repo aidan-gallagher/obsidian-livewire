@@ -196,15 +196,7 @@ body:not(:has(#agent:target)) .ways a:first-child, body:has(#agent:target) .ways
 .block code { padding: 0 0 0 1.5em; background: none; text-indent: -1.5em; line-height: 1.6; }
 .block.prose code { padding: 0; font: inherit; text-indent: 0; }
 .block button { margin-top: .55rem; background: var(--paper); }
-details { max-width: 46rem; border-bottom: 1px solid var(--line); }
-details:first-of-type { border-top: 1px solid var(--line); }
-details > :last-child { margin-bottom: 1.75rem; }
-details ul { padding-left: 1.1rem; }
-details li { margin: 0 0 .7rem; }
-summary { padding: 1rem 0; cursor: pointer; font-size: 1.1rem; font-weight: 680; }
 
-dt { font-weight: 680; }
-dd { margin: .25rem 0 1.4rem; }
 
 /* ---------- Pages of text ---------- */
 .doc-intro { padding-block: clamp(1.5rem, 4vw, 3.25rem) clamp(2.5rem, 6vw, 4.5rem); }

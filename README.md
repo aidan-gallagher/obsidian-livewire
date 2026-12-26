@@ -16,7 +16,20 @@ Livewire is an early version. It syncs notes only, without pictures or version h
 4. In **Settings → Livewire**, press **No, this is my first**. Enter the server's address and key, and press **Start**.
 5. To add a phone or tablet, press **Show QR code** and scan it. To add a computer, press **Show link** and open the link on it.
 
-[The website](https://obsidian-livewire-site.aidangallagher.workers.dev/set-up) has each step in detail, and a way to do it from a terminal. It also explains [how Livewire works](https://obsidian-livewire-site.aidangallagher.workers.dev/how-it-works).
+[The website](https://obsidian-livewire-site.aidangallagher.workers.dev/set-up) has each step in detail, and explains [how Livewire works](https://obsidian-livewire-site.aidangallagher.workers.dev/how-it-works).
+
+### Start the server from a terminal
+
+This replaces steps 1 and 2, and doesn't need a GitHub account. You need Node.js 22.18 or later.
+
+```bash
+git clone https://github.com/aidan-gallagher/obsidian-livewire
+cd obsidian-livewire
+npm install
+npx cf auth login
+npm run --silent key   # makes your key and prints it
+npm run deploy -- --secrets-file ~/.config/obsidian-livewire/secrets.json   # prints your server's address
+```
 
 ## Sync a folder without Obsidian
 
