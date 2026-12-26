@@ -1,7 +1,7 @@
 {
 	"id": "livewire",
 	"name": "Livewire",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"minAppVersion": "1.8.7",
 	"description": "Syncs notes between your devices as you type, through your own Cloudflare Worker.",
 	"author": "Aidan",
