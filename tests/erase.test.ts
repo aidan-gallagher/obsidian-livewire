@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 
+import { hashOf } from "../client/attachments.ts";
 import { HttpRemote } from "../client/http.ts";
 import { createVault, joinVault } from "../client/pairing.ts";
 import type { Connection } from "../src/protocol.ts";
@@ -60,4 +61,31 @@ it("brings an erased note back from the copy on a device that edited it offline"
 	expect(phone.files.get("a.md")).toBe("one two and a half three");
 	expect(phone.trash.size).toBe(0);
 	for (const device of [laptop, phone]) device.offline();
+});
+
+it("removes the content of files that were replaced or deleted, unless another file has it", async () => {
+	const vault = await start();
+	const laptop = new Device(vault, { "a.png": "first", "b.png": "shared", "c.png": "shared", "d.png": "gone" });
+	await laptop.online();
+	await laptop.save("a.png", "second");
+	await laptop.delete("b.png");
+	await laptop.delete("d.png");
+	const remote = new HttpRemote(vault);
+	const has = async (text: string) =>
+		await remote.download(await hashOf(new TextEncoder().encode(text))).then(
+			(data) => new TextDecoder().decode(data) === text,
+			() => false,
+		);
+	const files = await remote.attachments();
+	expect(files.map(({ path }) => path).sort()).toEqual(["", "", "a.png", "c.png"]);
+	expect([await has("first"), await has("second"), await has("shared"), await has("gone")]).toEqual([false, true, true, false]);
+
+	// Its content is uploaded again when a file needs it.
+	const uploads = laptop.uploads.length;
+	await laptop.save("e.png", "first");
+	await remote.attachments();
+	expect(await has("first")).toBe(true);
+	expect(laptop.uploads.length).toBe(uploads + 1);
+	expect(laptop.errors).toEqual([]);
+	laptop.offline();
 });

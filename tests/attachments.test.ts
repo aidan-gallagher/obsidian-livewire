@@ -337,6 +337,16 @@ describe("the server", () => {
 		expect(await remote.setAttachment({ ...change, id: "2" })).toMatchObject({ saved: false, taken: { id: "1" } });
 	});
 
+	it("keeps the content of a replaced file for a while", async () => {
+		const vault = await newVault();
+		const laptop = device(vault, { "a.png": "first" });
+		await laptop.online();
+		await laptop.save("a.png", "second");
+		const remote = new HttpRemote(vault);
+		await remote.attachments();
+		expect(new TextDecoder().decode(await remote.download(await hashOf(bytes("first"))))).toBe("first");
+	});
+
 	it("lets Obsidian's web view ask for files", async () => {
 		const vault = await newVault();
 		const response = await fetch(url(vault, "0".repeat(64)), { method: "OPTIONS", headers: { Origin: "app://obsidian.md" } });

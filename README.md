@@ -123,7 +123,7 @@ flowchart LR
 
 Notes and files are encrypted on the way to Cloudflare, but not from Cloudflare: the Worker can read them.
 
-The server keeps a deleted note for 30 days, so a device that was offline can still merge its edits. It then erases the note's text and name when a device next connects.
+The server keeps a deleted note for 30 days, so a device that was offline can still merge its edits. It then erases the note's text and name when a device next connects. The same goes for other files, and for the old versions of a file that was replaced.
 
 ### If you lose every device
 

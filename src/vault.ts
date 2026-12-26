@@ -27,6 +27,8 @@ const COMPACT_AT_ONCE = 100_000;
 const MAX_ROW = 1_000_000;
 /** Until then, a device that edited a deleted note offline can still bring it back with everyone's edits. */
 const ERASE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
+/** The bucket deletes at most this many files at once. */
+const MAX_REMOVED = 1000;
 const SEEN_EVERY_MS = 60_000;
 /** Devices ping every 20 seconds. One that lost its network without saying so goes quiet, but its socket can stay open for minutes. */
 const ONLINE_MS = 45_000;
@@ -42,6 +44,9 @@ type AttachmentRow = { id: string; path: string; version: number; hash: string |
 
 /** One vault: its notes and the devices that may open it. Callers have to check a device's token first. */
 export class Vault extends DurableObject<Cloudflare.Env> {
+	/** Resolves once the bucket has removed what it was last asked to. */
+	private removal: Promise<unknown> = Promise.resolve();
+
 	constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
 		super(ctx, env);
 		ctx.storage.sql.exec(`
@@ -84,8 +89,10 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 		return rowsWritten > 0 ? this.addDevice(name) : undefined;
 	}
 
-	/** Returns false if the device was removed. */
-	hasDevice(device: string): boolean {
+	/** Returns false if the device was removed. Call before the device stores content or asks for it. */
+	async hasDevice(device: string): Promise<boolean> {
+		// Content that is uploaded again must not be caught by a removal that is still running.
+		await this.removal;
 		return this.see(device);
 	}
 
@@ -267,7 +274,23 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 	private attachments(): Attachment[] {
 		const { sql } = this.ctx.storage;
 		sql.exec("UPDATE attachments SET path = '' WHERE deleted BETWEEN 1 AND ? AND path != ''", Date.now() - ERASE_AFTER_MS);
+		this.removeOldContents();
 		return [...sql.exec<AttachmentRow>("SELECT id, path, version, hash FROM attachments")];
+	}
+
+	/** Removes contents that no file has had for a while. Until then, a device that was offline can still use them. */
+	private removeOldContents(): void {
+		// Forgotten first. If this is interrupted, some content stays in the bucket for good, but none is missing that should be there.
+		const removed = this.ctx.storage.sql.exec<{ hash: string }>(
+			`DELETE FROM contents WHERE hash IN (
+				SELECT hash FROM contents WHERE used <= ? AND hash NOT IN (SELECT hash FROM attachments WHERE hash IS NOT NULL) LIMIT ?
+			) RETURNING hash`,
+			Date.now() - ERASE_AFTER_MS,
+			MAX_REMOVED,
+		);
+		const keys = [...removed].map(({ hash }) => contentKey(this.ctx.id.name!, hash));
+		if (keys.length === 0) return;
+		this.removal = Promise.all([this.removal, this.env.FILES.delete(keys)]).catch((error: unknown) => console.error(error));
 	}
 
 	private setAttachment(change: AttachmentChange, sender?: WebSocket): AttachmentReply {
