@@ -34,6 +34,7 @@ const INSTRUCTIONS = `My notes are Markdown files in the "notes" folder. Run "${
 				<p>Press the button and sign in. Keep the settings it suggests. Cloudflare copies Livewire into your GitHub account and puts it online.</p>
 				<p><a class="button" href={`https://deploy.workers.cloudflare.com/?url=https://github.com/${REPO}`} target="_blank" rel="noopener">Deploy to Cloudflare</a></p>
 				<p>When it's done, open your new server's address. It ends in <code>workers.dev</code>, and the page should say <b>Your Livewire server is ready</b>. If you see an error, wait a minute and reload.</p>
+				<p class="aside">No GitHub account? <a href="/using-it#start-a-server-from-a-terminal">Start it from a terminal</a> instead.</p>
 			</Step>
 			<Step tick title="Install the plugin">
 				<p>Livewire isn't in Obsidian's plugin list yet, so another plugin called BRAT installs it.</p>
@@ -53,7 +54,7 @@ const INSTRUCTIONS = `My notes are Markdown files in the "notes" folder. Run "${
 			</Step>
 			<Step tick title="Add your other devices">
 				<ol>
-					<li>In Obsidian on the new device, make a new, empty vault. Install <b>BRAT</b> and turn it on, as in step 2.</li>
+					<li>In Obsidian on the new device, make a new, empty vault. Install <b>BRAT</b> and turn it on, as in step 3.</li>
 					<li>On your first device, go to <b>Settings → Livewire</b>. For a phone or tablet, press <b>Show QR code</b> and scan it. For a computer, press <b>Show link</b> and open the link there.</li>
 					<li>On the page that opens, press <b>add Livewire</b>, then <b>Add plugin</b>.</li>
 					<li>Go back to the page and press <b>Open in Obsidian</b>, then <b>Sync this vault</b>.</li>

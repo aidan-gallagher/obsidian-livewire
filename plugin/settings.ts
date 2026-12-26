@@ -10,7 +10,7 @@ import type Livewire from "./main.ts";
 import { syncedFiles } from "./storage.ts";
 
 const SETUP_GUIDE = "https://obsidian-livewire-site.aidangallagher.workers.dev/set-up";
-const UPDATE_GUIDE = "https://github.com/aidan-gallagher/obsidian-livewire#update-your-server";
+const UPDATE_GUIDE = "https://obsidian-livewire-site.aidangallagher.workers.dev/using-it#update-your-server";
 const REFRESH_MS = 2000;
 const MAX_LISTED = 20;
 const INVITATION_MS = 10 * 60_000;
