@@ -62,7 +62,7 @@ const READY = page(
 const PAIR = page(
 	// What apps show as a preview of the link.
 	"Livewire: add a device",
-	`<p><b id="from">One of your devices</b> invited this one. Its notes will be copied here, and kept the same on both.</p>
+	`<p>Your notes from <b id="from">another device</b> will show up here, and stay in sync.</p>
 <ol>
 	<li>In Obsidian, open the vault you want to sync. It can be a new, empty one.</li>
 	<li>If you don't have the <b>Livewire</b> plugin, install <b>BRAT</b> from Community plugins, then <a href="obsidian://brat?plugin=aidan-gallagher/obsidian-livewire">add Livewire</a>.</li>

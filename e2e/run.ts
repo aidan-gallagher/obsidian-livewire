@@ -104,7 +104,7 @@ await check("starting a vault, then pairing by QR code, works through the screen
 	await page.goto(link);
 	await page.screenshot({ path: `${shots}/pair-page.png` });
 	assert.equal(await page.locator("h1").textContent(), "Sync “vault” on this device");
-	assert.match((await page.locator("p").first().textContent())!, /^Laptop invited this one/);
+	assert.match((await page.locator("p").first().textContent())!, /^Your notes from Laptop will show up here/);
 	const obsidianLink = (await page.getByRole("link", { name: "Open in Obsidian" }).getAttribute("href"))!;
 
 	await phone.openLink(obsidianLink);
