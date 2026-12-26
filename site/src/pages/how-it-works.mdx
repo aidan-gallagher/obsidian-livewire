@@ -55,7 +55,7 @@ Files over 50 MB stay on their device, and so do hidden files such as Obsidian's
 | Obsidian's app data, on each device | The device's login, and a record of what has synced. It's outside the vault, so it doesn't end up in your backups or in git |
 | Your server | The text of each note, recent changes to it, your other files, and a list of your devices |
 
-The server runs in your own Cloudflare account. Each vault gets its own [Durable Object](https://developers.cloudflare.com/durable-objects/), which is a small server with its own database. It goes to sleep when nothing is happening. Pictures and other files are in an [R2](https://developers.cloudflare.com/r2/) bucket next to it.
+The server runs in your own Cloudflare account. Each vault gets its own [Durable Object](https://developers.cloudflare.com/durable-objects/), which is a small server with its own database. It goes to sleep when nothing is happening. Pictures and other files are in an [R2](https://developers.cloudflare.com/r2/) bucket next to it. The bucket also gets a copy of each note as an ordinary file, so you can still get your notes if you stop using Livewire.
 
 Livewire has no analytics. The plugin talks to your server and nothing else.
 

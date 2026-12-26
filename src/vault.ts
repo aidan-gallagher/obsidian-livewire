@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { fromBase64, toBase64 } from "lib0/buffer";
 import * as Y from "yjs";
 
-import { IGNORE_FILE, isAttachment, isNote, isSyncable, REMOVED, SOCKET_PROTOCOL, UNKNOWN_CALL, withSuffix } from "./protocol.ts";
+import { IGNORE_FILE, isAttachment, isNote, isSyncable, REMOVED, SOCKET_PROTOCOL, TEXT, UNKNOWN_CALL, withSuffix } from "./protocol.ts";
 import type {
 	Attachment,
 	AttachmentChange,
@@ -29,6 +29,10 @@ const MAX_ROW = 1_000_000;
 const ERASE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 /** The bucket deletes at most this many files at once. */
 const MAX_REMOVED = 1000;
+/** Groups edits, because every copy is written whole. */
+const COPY_AFTER_MS = 5 * 60_000;
+/** Cloudflare limits how much one run may do. */
+const MAX_COPIES = 200;
 const SEEN_EVERY_MS = 60_000;
 /** Devices ping every 20 seconds. One that lost its network without saying so goes quiet, but its socket can stay open for minutes. */
 const ONLINE_MS = 45_000;
@@ -40,12 +44,16 @@ type Known = Calls["list"]["request"] | null;
 
 /** `deleted` is when that happened, 0 for a note that exists, or 1 from before the time was kept. An erased note has no path. */
 type NoteRow = { id: string; path: string; version: number; deleted: number };
+/** `copied` is where its copy is, or null if it has none. */
+type CopyRow = { id: string; path: string; version: number; copied: string | null };
 type AttachmentRow = { id: string; path: string; version: number; hash: string | null };
 
 /** One vault: its notes and the devices that may open it. Callers have to check a device's token first. */
 export class Vault extends DurableObject<Cloudflare.Env> {
 	/** Resolves once the bucket has removed what it was last asked to. */
 	private removal: Promise<unknown> = Promise.resolve();
+	/** Whether an alarm is set. */
+	private isCopyPlanned = false;
 
 	constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
 		super(ctx, env);
@@ -65,6 +73,7 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 			);
 			CREATE UNIQUE INDEX IF NOT EXISTS attachment_paths ON attachments (path) WHERE deleted = 0;
 			CREATE TABLE IF NOT EXISTS contents (hash TEXT PRIMARY KEY, used INTEGER NOT NULL);
+			CREATE TABLE IF NOT EXISTS copies (id TEXT PRIMARY KEY, path TEXT NOT NULL, version INTEGER NOT NULL);
 		`);
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 	}
@@ -198,6 +207,7 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 	/** Includes deleted notes, so devices that were offline find out. Erases old ones here, because this reads every note anyway. */
 	private list(): NoteSummary[] {
 		const rows = [...this.ctx.storage.sql.exec<NoteRow>("SELECT id, path, version, deleted FROM notes")];
+		this.planCopy();
 		return rows.map(({ id, path, version, deleted }) => {
 			const old = deleted !== 0 && Date.now() - deleted >= ERASE_AFTER_MS;
 			if (old && path !== "") this.erase(id);
@@ -250,6 +260,7 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 				if (data.length > 0) this.store(id, version, data);
 				if (version % COMPACT_EVERY === 0 || data.length > COMPACT_AT_ONCE) this.compact(id, version);
 			});
+			this.planCopy();
 			const isIgnoreFile = path === IGNORE_FILE || before.path === IGNORE_FILE;
 			this.broadcast(
 				isIgnoreFile ? { type: "ignoreFile" } : { type: "update", note: id, version, update: onlyText ? update : null },
@@ -329,6 +340,61 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 		if (current?.hash && current.hash !== hash) sql.exec("UPDATE contents SET used = ? WHERE hash = ?", now, current.hash);
 		this.broadcast({ type: "attachment", attachment }, sender, (known) => known?.attachments === true);
 		return { saved: true, attachment };
+	}
+
+	/** Notes whose copy in the bucket is missing or old, and erased ones that still have a copy. */
+	private copiesDue(): CopyRow[] {
+		return [
+			...this.ctx.storage.sql.exec<CopyRow>(
+				`SELECT notes.id, notes.path, notes.version, copies.path AS copied FROM notes LEFT JOIN copies ON copies.id = notes.id
+				WHERE (notes.deleted = 0 AND copies.version IS NOT notes.version) OR (notes.path = '' AND copies.id IS NOT NULL) LIMIT ?`,
+				MAX_COPIES,
+			),
+		];
+	}
+
+	private planCopy(): void {
+		if (this.isCopyPlanned) return;
+		this.isCopyPlanned = true;
+		this.ctx.waitUntil(
+			this.ctx.storage.getAlarm().then(async (time) => {
+				if (time === null) await this.ctx.storage.setAlarm(Date.now() + COPY_AFTER_MS);
+			}),
+		);
+	}
+
+	/** Copies changed notes to the bucket as ordinary files, so their owner can get them without Livewire. Nothing reads them back. */
+	override async alarm(): Promise<void> {
+		const { sql } = this.ctx.storage;
+		const { FILES } = this.env;
+		const keyOf = (path: string) => `${this.ctx.id.name!}/notes/${path}`;
+		this.isCopyPlanned = false;
+		const due = this.copiesDue();
+		let failed = false;
+		for (const { id, path, version, copied } of due) {
+			try {
+				if (path !== "") await FILES.put(keyOf(path), this.textOf(id), { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
+				// Another note may have taken its old place.
+				const isTaken = [...sql.exec("SELECT 1 FROM copies WHERE path = ? AND id != ?", copied, id)].length > 0;
+				if (copied !== null && copied !== path && !isTaken) await FILES.delete(keyOf(copied));
+			} catch (error) {
+				failed = true;
+				console.error(error);
+				continue;
+			}
+			// A deleted note keeps its copy until it is erased, or until another note takes its place.
+			sql.exec("DELETE FROM copies WHERE id = ? OR path = ?", id, path);
+			if (path !== "") sql.exec("INSERT INTO copies VALUES (?, ?, ?)", id, path, version);
+		}
+		if (due.length === MAX_COPIES) await this.ctx.storage.setAlarm(Date.now() + (failed ? COPY_AFTER_MS : 0));
+	}
+
+	private textOf(id: string): string {
+		const doc = new Y.Doc();
+		Y.applyUpdate(doc, this.load(id));
+		const text = doc.getText(TEXT).toString();
+		doc.destroy();
+		return text;
 	}
 
 	private noteAt(path: string, except = ""): string | undefined {

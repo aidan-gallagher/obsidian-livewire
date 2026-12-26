@@ -123,7 +123,7 @@ flowchart LR
 
 Notes and files are encrypted on the way to Cloudflare, but not from Cloudflare: the Worker can read them.
 
-The server keeps a deleted note for 30 days, so a device that was offline can still merge its edits. It then erases the note's text and name when a device next connects. The same goes for other files, and for the old versions of a file that was replaced.
+The server keeps a deleted note for 30 days, so a device that was offline can still merge its edits. It then erases the note's text, name and copy when a device next connects. The same goes for other files, and for the old versions of a file that was replaced.
 
 ### If you lose every device
 
@@ -133,7 +133,13 @@ Nobody can make a pairing link any more, so you give the server a key of your ow
 2. Choose the type **Secret**, name it `SERVER_KEY`, and enter at least 32 random characters. Save them in your password manager, because whoever has them can open every vault.
 3. In Obsidian, connect as if it's your first device. Livewire then asks for the key.
 
-This starts a new, empty vault. The old notes are still on the server, but Livewire can't fetch them yet, so keep a backup. Adding or changing `SERVER_KEY` also disconnects every device.
+This starts a new, empty vault. Livewire can't fetch the old notes, but you can [get them from the bucket](#get-your-notes-without-livewire). Adding or changing `SERVER_KEY` also disconnects every device.
+
+### Get your notes without Livewire
+
+A few minutes after a note changes, the server writes it to your R2 bucket as an ordinary file. In the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/r2/overview), open the bucket that Livewire made, then your vault's folder, then `notes`. To download many files at once, use [rclone](https://developers.cloudflare.com/r2/examples/rclone/).
+
+This works one way: changes you make in the bucket never reach your devices. Pictures and other files are in the `files` folder next to it, but without their names.
 
 ## Develop
 
@@ -160,8 +166,8 @@ E2E_SERVER=https://obsidian-livewire-e2e.<your subdomain>.workers.dev E2E_KEY=$k
 
 ## Not done yet
 
-- Getting your notes back from the server after losing every device
-- Version history, and a readable copy of the notes in R2
+- Getting pictures and other files back, with their names, after losing every device
+- Version history
 - Empty folders, and names that differ only in upper and lower case, are not handled
 
 ## Licence

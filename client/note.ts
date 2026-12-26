@@ -1,6 +1,8 @@
 import diff from "fast-diff";
 import * as Y from "yjs";
 
+import { TEXT } from "../src/protocol.ts";
+
 /** What a device stores about a note between runs. */
 export interface NoteRecord {
 	path: string;
@@ -52,7 +54,7 @@ export class Note {
 	}
 
 	get content(): Y.Text {
-		return this.doc.getText("content");
+		return this.doc.getText(TEXT);
 	}
 
 	get text(): string {

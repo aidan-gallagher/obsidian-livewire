@@ -132,6 +132,9 @@ export const MAX_TEXT_BYTES = 5_000_000;
 /** A device holds a whole file in memory while it syncs, and phones do not have much. */
 export const MAX_ATTACHMENT_BYTES = 50_000_000;
 
+/** The name of the text inside a note's Yjs document. */
+export const TEXT = "content";
+
 /** The other text files came later, so not every plugin and server can sync them. */
 export const isNote = (path: string): boolean => path.endsWith(".md");
 
