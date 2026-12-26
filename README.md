@@ -29,6 +29,21 @@ npx cf auth login
 npm run deploy   # prints your server's address
 ```
 
+### Update your server
+
+BRAT updates the plugin by itself, but not the server. An update keeps your notes and connected devices.
+
+If you started the server with the button, Cloudflare put a separate copy of the code in your GitHub account. In a clone of that copy, replace its code with the latest. Cloudflare then puts it online:
+
+```bash
+git remote add upstream https://github.com/aidan-gallagher/obsidian-livewire   # only the first time
+git fetch upstream
+git reset --hard upstream/main   # discards any changes of your own
+git push --force
+```
+
+If you started the server from a terminal, run `git pull && npm install && npm run deploy` in the folder you cloned.
+
 ### Sync more than one vault
 
 One server can hold several vaults, and a device in one can't read the others. In a vault that already syncs, go to **Settings → Livewire** and press **Add another vault**. Then open the other vault, install Livewire there, press **Yes, connect to it** and paste the link.
@@ -76,6 +91,8 @@ flowchart LR
 
 Notes are encrypted on the way to Cloudflare, but not from Cloudflare: the Worker can read them.
 
+The server keeps a deleted note for 30 days, so a device that was offline can still merge its edits. It then erases the note's text and name when a device next connects.
+
 ### If you lose every device
 
 Nobody can make a pairing link any more, so you give the server a key of your own:
@@ -92,6 +109,7 @@ This starts a new, empty vault. The old notes are still on the server, but Livew
 npm install
 npm run typecheck
 npm test
+npm run test:random   # about a minute of random edits on three devices. Run it after changing how notes sync
 scripts/new-vault.sh ~/test-vault   # makes a vault with your own build of the plugin in it
 e2e/run.sh   # needs Obsidian. Use a spare machine, because it closes Obsidian and Node first
 ```

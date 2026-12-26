@@ -1,5 +1,6 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { createServer } from "vite";
+import type { Plugin } from "vite";
 import type { TestProject } from "vitest/node";
 
 export const SERVER_KEY = "only-for-tests-0123456789-0123456789";
@@ -11,11 +12,11 @@ declare module "vitest" {
 }
 
 /** Runs the real Worker locally, so tests go through the same HTTP and WebSocket paths as real devices. It starts out empty. */
-export async function startServer(key: string): Promise<{ origin: string; close: () => Promise<void> }> {
+export async function startServer(key: string, ...plugins: Plugin[]): Promise<{ origin: string; close: () => Promise<void> }> {
 	Object.assign(process.env, { SERVER_KEY: key, CLOUDFLARE_INCLUDE_PROCESS_ENV: "true" });
 	const server = await createServer({
 		configFile: false,
-		plugins: [cloudflare({ persistState: false })],
+		plugins: [...plugins, cloudflare({ persistState: false, inspectorPort: false })],
 		server: { host: "127.0.0.1", port: 8798 },
 		logLevel: "warn",
 	});

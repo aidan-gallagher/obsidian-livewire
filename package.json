@@ -11,6 +11,7 @@
 		"deploy": "cf deploy",
 		"key": "node scripts/key.ts",
 		"test": "vitest run",
+		"test:random": "RANDOM_RUNS=${RANDOM_RUNS:-100} vitest run tests/random.test.ts --maxConcurrency=20",
 		"typecheck": "cf workers types && tsc && tsc -p client"
 	},
 	"dependencies": {

@@ -196,6 +196,60 @@ describe("moving and deleting", () => {
 		expect(phone.files.get("a.md")).toBe("text edited");
 	});
 
+	it("brings a note back whole if it is deleted while someone types in it", async () => {
+		const { laptop, phone } = await pair({ "a.md": "one two three" });
+		const note = await phone.open("a.md");
+		note.content.insert(3, " and a half");
+		await laptop.delete("a.md");
+		await until(() => laptop.files.get("a.md") === "one and a half two three");
+		note.content.insert(0, "zero ");
+		await until(() => laptop.files.get("a.md") === "zero one and a half two three");
+		expect(Object.fromEntries(phone.files)).toEqual(Object.fromEntries(laptop.files));
+	});
+
+	it("agrees on the text of a note that comes back without a change its device had not seen", async () => {
+		const { laptop, phone } = await pair({ "a.md": "keep secret end" });
+		phone.offline();
+		await phone.save("a.md", "keep secret end, phone");
+		await laptop.save("a.md", "keep end");
+		// The server deletes the note, but the laptop never hears that it did.
+		laptop.beforeReply = async () => {
+			laptop.offline();
+			throw new Error("Cut off");
+		};
+		await laptop.delete("a.md");
+		laptop.beforeReply = async () => {};
+		await phone.online();
+		await laptop.online();
+		await until(same(laptop, phone));
+		expect(laptop.files.get("a.md")).toBe("keep end, phone");
+	});
+
+	it("brings a note back with the edits that everyone else had seen", async () => {
+		const { vault, laptop, phone } = await pair({ "a.md": "one" });
+		const tablet = device(vault);
+		await tablet.online();
+		tablet.offline();
+		await tablet.save("a.md", "one, tablet");
+		await laptop.save("a.md", "zero one");
+		await until(() => phone.files.get("a.md") === "zero one");
+		await laptop.delete("a.md");
+		await tablet.online();
+		for (const each of [laptop, phone, tablet]) await until(() => each.files.get("a.md") === "zero one, tablet");
+	});
+
+	it("leaves a note deleted if both devices deleted it, even after an edit that was never sent", async () => {
+		const { vault, laptop, phone } = await pair({ "a.md": "text" });
+		phone.offline();
+		await phone.save("a.md", "text edited");
+		await phone.delete("a.md");
+		await laptop.delete("a.md");
+		await phone.online();
+		await phone.settled();
+		expect(await serverPaths(vault)).toEqual([]);
+		expect([...paths(laptop), ...paths(phone)]).toEqual([]);
+	});
+
 	it("does not delete a note that changed since the deleting device last saw it", async () => {
 		const { laptop, phone } = await pair({ "a.md": "text" });
 		laptop.offline();
@@ -216,6 +270,48 @@ describe("moving and deleting", () => {
 		await phone.online();
 		await until(same(laptop, phone));
 		expect([...phone.files.values()].sort()).toEqual(["A", "B"]);
+	});
+
+	it("agrees on names after losing the connection while making room for another note", async () => {
+		const { laptop, phone } = await pair({ "a.md": "A", "b.md": "B" });
+		phone.offline();
+		await laptop.rename("a.md", "same.md");
+		await phone.rename("b.md", "same.md");
+		phone.beforeReply = async ({ path }) => {
+			if (path !== "same.md") return;
+			await until(() => phone.files.get("same.md") === "A");
+			phone.offline();
+		};
+		await phone.online();
+		await phone.settled();
+		expect(paths(phone)).toEqual([expect.stringContaining("conflict"), "same.md"]);
+
+		await phone.online();
+		await until(same(laptop, phone));
+		expect(Object.fromEntries(phone.files)).toEqual({ "same.md": "A", "same 2.md": "B" });
+	});
+
+	it("does not mix up two notes when the command is cut off while making room for one", async () => {
+		const { laptop, phone: command } = await pair({ "a.md": "A", "b.md": "B" });
+		command.watchesFiles = false;
+		command.offline();
+		await laptop.rename("a.md", "same.md");
+		await command.rename("b.md", "same.md");
+		command.beforeReply = async ({ path }) => {
+			if (path !== "same.md") return;
+			await until(() => command.files.get("same.md") === "A");
+			command.offline();
+			throw new Error("Cut off");
+		};
+		await command.online();
+		await command.settled();
+
+		command.beforeReply = async () => {};
+		command.restart();
+		await command.online();
+		await command.settled();
+		await until(same(laptop, command));
+		expect([...command.files.values()].sort()).toEqual(["A", "B"]);
 	});
 
 	it("handles two notes swapping names", async () => {

@@ -7,10 +7,13 @@ import type { Call, CallReply, ClientMessage, Device, NoteSummary, ServerMessage
 import { serverAuth } from "./server.ts";
 
 const COMPACT_EVERY = 100;
+/** Until then, a device that edited a deleted note offline can still bring it back with everyone's edits. */
+const ERASE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 const SEEN_EVERY_MS = 60_000;
 /** Devices ping every 20 seconds. One that lost its network without saying so goes quiet, but its socket can stay open for minutes. */
 const ONLINE_MS = 45_000;
 
+/** `deleted` is when that happened, 0 for a note that exists, or 1 from before the time was kept. An erased note has no path. */
 type NoteRow = { id: string; path: string; version: number; deleted: number };
 
 /** One vault: its notes and the devices that may open it. Callers have to check a device's token first. */
@@ -136,10 +139,14 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 		for (const socket of this.ctx.getWebSockets(id)) socket.close(REMOVED, "This device was removed");
 	}
 
-	/** Includes deleted notes, so devices that were offline find out. */
+	/** Includes deleted notes, so devices that were offline find out. Erases old ones here, because this reads every note anyway. */
 	private list(): NoteSummary[] {
-		const rows = this.ctx.storage.sql.exec<NoteRow>("SELECT id, path, version, deleted FROM notes");
-		return [...rows].map((row) => ({ ...row, deleted: row.deleted === 1 }));
+		const rows = [...this.ctx.storage.sql.exec<NoteRow>("SELECT id, path, version, deleted FROM notes")];
+		return rows.map(({ id, path, version, deleted }) => {
+			const old = deleted !== 0 && Date.now() - deleted >= ERASE_AFTER_MS;
+			if (old && path !== "") this.erase(id);
+			return { id, path: old ? "" : path, version, deleted: deleted !== 0 };
+		});
 	}
 
 	private sync(request: SyncRequest, sender?: WebSocket): SyncReply {
@@ -154,26 +161,35 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 			if (taken) return { version: 0, path: request.path, deleted: false, update: null, taken };
 		}
 
-		const before = current ? { ...current, deleted: current.deleted === 1 } : { path: "", version: 0, deleted: false };
-		// An edit brings a deleted note back.
-		const deleted = request.deleted && request.version === before.version ? true : before.deleted && !update;
-		let path = request.path ?? before.path;
+		const before = current ? { ...current, deleted: current.deleted !== 0 } : { path: "", version: 0, deleted: false };
+		// An edit brings a deleted note back, unless its author deleted it too.
+		const deleted = before.deleted ? !update || request.deleted === true : request.deleted === true && request.version === before.version;
+		// Only a device's whole copy can bring back a note that was erased. Version 0 makes the device send that.
+		const erased = before.deleted && before.path === "";
+		if (erased && !deleted && !(request.path && isWhole(request))) return { version: 0, path: "", deleted: false, update: null };
+
+		let path = deleted ? before.path : (request.path ?? before.path);
 		if (!deleted && this.noteAt(path, id)) path = this.freePath(path);
 
 		let { version } = before;
 		const onlyText = path === before.path && deleted === before.deleted;
-		if (update || !onlyText) {
+		if ((update && !before.deleted) || !onlyText) {
 			version++;
 			this.ctx.storage.transactionSync(() => {
 				const { sql } = this.ctx.storage;
-				sql.exec(
-					`INSERT INTO notes (id, path, version, deleted) VALUES (?, ?, ?, ?)
-					ON CONFLICT (id) DO UPDATE SET path = excluded.path, version = excluded.version, deleted = excluded.deleted`,
-					id,
-					path,
-					version,
-					deleted ? 1 : 0,
-				);
+				if (onlyText) {
+					// Writes one row fewer than below, at every letter typed.
+					sql.exec("UPDATE notes SET version = ? WHERE id = ?", version, id);
+				} else {
+					sql.exec(
+						`INSERT INTO notes (id, path, version, deleted) VALUES (?, ?, ?, ?)
+						ON CONFLICT (id) DO UPDATE SET path = excluded.path, version = excluded.version, deleted = excluded.deleted`,
+						id,
+						path,
+						version,
+						deleted ? Date.now() : 0,
+					);
+				}
 				if (update) sql.exec("INSERT INTO updates VALUES (?, ?, ?)", id, version, fromBase64(update));
 				if (version % COMPACT_EVERY === 0) this.compact(id);
 			});
@@ -181,7 +197,7 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 		}
 
 		// A device that was up to date is only missing its own edit, so the note does not need loading.
-		if (request.version === before.version) return { version, path, deleted, update: null };
+		if (deleted || request.version === before.version) return { version, path, deleted, update: null };
 		const state = this.load(id);
 		return {
 			version,
@@ -221,12 +237,26 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 		doc.destroy();
 	}
 
+	/** Leaves only the ID and version. */
+	private erase(id: string): void {
+		this.ctx.storage.sql.exec("UPDATE notes SET path = '', state = NULL WHERE id = ?", id);
+		this.ctx.storage.sql.exec("DELETE FROM updates WHERE id = ?", id);
+	}
+
 	private broadcast(message: ServerMessage, sender?: WebSocket): void {
 		const data = JSON.stringify(message);
 		for (const socket of this.ctx.getWebSockets()) {
 			if (socket !== sender && socket.readyState === WebSocket.OPEN) socket.send(data);
 		}
 	}
+}
+
+/** Whether a device sent all the text it has, rather than only its latest edits. */
+function isWhole({ version, vector, update }: SyncRequest): boolean {
+	// The server never confirmed any of it, so the device is still sending everything.
+	if (version === 0) return true;
+	const sent = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(fromBase64(update!)));
+	return [...Y.decodeStateVector(fromBase64(vector))].every(([client, clock]) => (sent.get(client) ?? 0) >= clock);
 }
 
 export function deviceName(name: unknown): string {

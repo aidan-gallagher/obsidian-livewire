@@ -119,7 +119,8 @@ export class Engine {
 		for (const { id, path, version, deleted } of remote) {
 			const known = this.places.pathOf(id) !== undefined || this.deletions.has(id);
 			if (!known && deleted) continue;
-			versions.set(id, version);
+			// Another path here means the connection was lost before the note was put in its place, so it is synced whatever its version.
+			versions.set(id, !known || this.places.pathOf(id) === path ? version : -1);
 			// The same file on both sides, from before this device synced: treat it as that note.
 			if (!known && local.has(path) && this.places.idAt(path) === undefined) this.places.set(id, path);
 		}
@@ -394,7 +395,12 @@ export class Engine {
 		const to = conflictPath(from);
 		this.places.set(id, to);
 		await this.options.files.rename(from, to);
-		void this.attempt(id, () => this.exchange(id, -1));
+		void this.attempt(id, async () => {
+			// Stored even if the server cannot be reached, or the file now at the old path would be taken for this note.
+			const note = await this.load(id);
+			if (note) await this.remember(note);
+			await this.exchange(id, -1);
+		});
 	}
 
 	/** Handles a new note whose path already belongs to `other` on the server. */

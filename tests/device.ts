@@ -2,14 +2,21 @@ import { Engine } from "../client/engine.ts";
 import type { Files, Remote, Store } from "../client/engine.ts";
 import { LiveRemote } from "../client/live.ts";
 import type { Note, NoteRecord } from "../client/note.ts";
-import type { Connection } from "../src/protocol.ts";
+import type { Connection, SyncRequest } from "../src/protocol.ts";
 
 /** A stand-in for Obsidian on one device: files in memory, change events after every write, and a live connection. */
 export class Device {
 	readonly files = new Map<string, string>();
+	/** The last text trashed from each path. */
 	readonly trash = new Map<string, string>();
+	/** Every text ever trashed. */
+	readonly trashed: string[] = [];
+	/** Runs before the engine gets the server's reply, so a test can choose what happens in between. */
+	beforeReply: (request: SyncRequest) => Promise<void> = async () => {};
 	readonly errors: string[] = [];
 	storeDelayMs = 0;
+	/** False for the command, which nothing tells about changed files. */
+	watchesFiles = true;
 	removed = false;
 	/** The files shown in editors. Like in Obsidian, an editor follows its file when that moves. */
 	private readonly editors: { path: string }[] = [];
@@ -102,15 +109,19 @@ export class Device {
 			write: async (path, text, expected) => {
 				if ((this.files.get(path) ?? null) !== expected) return false;
 				this.files.set(path, text);
-				void this.engine.fileChanged(path);
+				if (this.watchesFiles) void this.engine.fileChanged(path);
 				return true;
 			},
 			rename: async (from, to) => {
 				if (this.files.has(to)) throw new Error(`${to} already exists`);
-				if (this.files.has(from)) void this.rename(from, to);
+				if (!this.files.has(from)) return;
+				if (this.watchesFiles) return void this.rename(from, to);
+				this.files.set(to, this.files.get(from)!);
+				this.files.delete(from);
 			},
 			trash: async (path) => {
 				this.trash.set(path, this.files.get(path)!);
+				this.trashed.push(this.files.get(path)!);
 				void this.delete(path);
 			},
 		};
@@ -124,7 +135,15 @@ export class Device {
 			},
 			delete: async (id) => void this.records.delete(id),
 		};
-		return new Engine({ files, store, remote, onError: (path, error) => this.errors.push(`${path}: ${String(error)}`) });
+		const delayed: Remote = {
+			list: () => remote.list(),
+			sync: async (request) => {
+				const reply = await remote.sync(request);
+				await this.beforeReply(request);
+				return reply;
+			},
+		};
+		return new Engine({ files, store, remote: delayed, onError: (path, error) => this.errors.push(`${path}: ${String(error)}`) });
 	}
 }
 
