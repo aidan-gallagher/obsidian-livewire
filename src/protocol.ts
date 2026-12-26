@@ -50,12 +50,12 @@ export interface Device {
 }
 
 /** What a server can do besides syncing notes. A server is not updated along with the plugin, so devices have to ask. */
-export type Feature = "ignoreFile";
+export type Feature = "ignoreFile" | "textFiles";
 
 /** Each kind of request a device can make, with what it sends and what it gets back. */
 export interface Calls {
-	/** Plugins from before the ignore file do not ask for it. They would miss it among the vault's files, and delete it everywhere. */
-	list: { request: { ignoreFile: true } | undefined; result: NoteSummary[] };
+	/** Says what the device can handle, and gets nothing else. An old plugin would miss such files among its notes, and delete them everywhere. */
+	list: { request: Partial<Record<Feature, true>> | undefined; result: NoteSummary[] };
 	features: { request: undefined; result: Feature[] };
 	sync: { request: SyncRequest; result: SyncReply };
 	/** Makes a code that lets one more device join, once, within ten minutes. */
@@ -93,19 +93,41 @@ export type ServerMessage =
 /** Says which notes do not sync, with the same rules as `.gitignore`. It syncs like a note, and is the only hidden file that does. */
 export const IGNORE_FILE = ".livewireignore";
 
+/**
+ * Files that merge like notes do. Not JSON, canvases or the like, because merging two edits can leave a file that no longer opens.
+ * A type can be added, but not removed: devices would take its files for deleted.
+ */
+const TEXT_TYPES = new Set(
+	`md txt text log csv tsv tex bib rst org adoc diff patch srt vtt
+	html htm xml css scss sass less js mjs cjs jsx ts mts cts tsx vue svelte astro
+	py rb php pl lua r go rs java kt swift c h cc cpp hpp cs sql sh bash zsh fish ps1 bat
+	yml yaml toml ini cfg conf`.split(/\s+/),
+);
+export const MAX_TEXT_BYTES = 5_000_000;
+
+/** The other text files came later, so not every plugin and server can sync them. */
+export const isNote = (path: string): boolean => path.endsWith(".md");
+
 /** Paths come from other devices, so they must never reach outside the vault or into hidden folders. */
 export function isSyncable(path: string): boolean {
 	if (path === IGNORE_FILE) return true;
+	const [, type] = splitName(path);
 	return (
-		path.endsWith(".md") &&
+		TEXT_TYPES.has(type.slice(1).toLowerCase()) &&
 		path.length <= 1000 &&
 		!path.includes("\\") &&
 		path.split("/").every((part) => part !== "" && !part.startsWith("."))
 	);
 }
 
-/** Adds a suffix to a note's name: `a/b.md` becomes `a/b suffix.md`. A second ignore file becomes a note, where it can be seen. */
+/** Adds a suffix to a file's name: `a/b.md` becomes `a/b suffix.md`. A second ignore file becomes a note, where it can be seen. */
 export function withSuffix(path: string, suffix: string): string {
-	const name = path === IGNORE_FILE ? IGNORE_FILE.slice(1) : path.slice(0, -".md".length);
-	return `${name} ${suffix}.md`;
+	const [name, type] = path === IGNORE_FILE ? [IGNORE_FILE.slice(1), ".md"] : splitName(path);
+	return `${name} ${suffix}${type}`;
+}
+
+/** Splits `a/b.md` into `a/b` and `.md`. The type is empty if the name has none. */
+function splitName(path: string): [name: string, type: string] {
+	const dot = path.lastIndexOf(".");
+	return dot > path.lastIndexOf("/") + 1 ? [path.slice(0, dot), path.slice(dot)] : [path, ""];
 }

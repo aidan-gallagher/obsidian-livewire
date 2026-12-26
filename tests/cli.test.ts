@@ -67,6 +67,25 @@ it("leaves out what the ignore file covers, also in a folder that only just join
 	expect((await readdir(second)).sort()).toEqual([".livewire", ".livewireignore", "note.md", "secret plan.md"]);
 });
 
+it("syncs text files, and says which it left out", async () => {
+	const vault = await newVault();
+	const [first, second] = [join(folder, "texts"), join(folder, "texts copy")];
+	for (const path of [first, second]) await livewire("pair", path, invitationLink({ ...vault, code: await invite(vault) }));
+	const files = { "run.sh": "echo hi\n", "table.csv": "\uFEFFé,b\n", "marked.md": "\uFEFFnote\n" };
+	for (const [name, text] of Object.entries(files)) await writeFile(join(first, name), text);
+	await writeFile(join(first, "old.txt"), Buffer.from("caf\xe9", "latin1"));
+	const { stderr } = await livewire("sync", first);
+	expect(stderr).toBe("old.txt was left out: It is not saved as UTF-8 text\n");
+	await livewire("sync", second);
+	expect(await readFile(join(second, "run.sh"), "utf8")).toBe(files["run.sh"]);
+	expect(await readFile(join(second, "table.csv"), "utf8")).toBe(files["table.csv"]);
+	await writeFile(join(second, "marked.md"), "note\nmore\n");
+	await livewire("sync", second);
+	await livewire("sync", first);
+	expect(await readFile(join(first, "marked.md"), "utf8")).toBe("note\nmore\n");
+	expect(await readFile(join(first, "old.txt"), "latin1")).toBe("caf\xe9");
+});
+
 it("is listed once when a folder is paired again", async () => {
 	const vault = await newVault();
 	for (const name of ["Old name", "New name"]) {

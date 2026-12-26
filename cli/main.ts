@@ -11,6 +11,7 @@ import { HttpRemote } from "../client/http.ts";
 import type { NoteRecord } from "../client/note.ts";
 import { joinVault, leaveVault, readInvitation } from "../client/pairing.ts";
 import type { Post } from "../client/pairing.ts";
+import { readText } from "../client/text.ts";
 import type { Connection } from "../src/protocol.ts";
 
 const USAGE = `Usage:
@@ -20,9 +21,9 @@ const USAGE = `Usage:
 const STATE_FOLDER = ".livewire";
 const CONNECTION_FILE = "connection.json";
 
-async function readOrNull(file: string): Promise<string | null> {
+async function readOrNull(file: string, decode = (bytes: Buffer) => bytes.toString()): Promise<string | null> {
 	try {
-		return await readFile(file, "utf8");
+		return decode(await readFile(file));
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 		throw error;
@@ -51,6 +52,7 @@ async function moveFile(root: string, from: string, to: string): Promise<void> {
 }
 
 function folderFiles(root: string): Files {
+	const read = (path: string) => readOrNull(join(root, path), (bytes) => readText(path, bytes));
 	return {
 		async list() {
 			const entries = await readdir(root, { recursive: true, withFileTypes: true });
@@ -58,11 +60,10 @@ function folderFiles(root: string): Files {
 				.filter((entry) => entry.isFile())
 				.map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/"));
 		},
-		read: (path) => readOrNull(join(root, path)),
+		read,
 		async write(path, text, expected) {
-			const file = join(root, path);
-			if ((await readOrNull(file)) !== expected) return false;
-			await replaceFile(file, text);
+			if ((await read(path)) !== expected) return false;
+			await replaceFile(join(root, path), text);
 			return true;
 		},
 		rename: (from, to) => moveFile(root, from, to),
@@ -135,7 +136,8 @@ async function sync(root: string): Promise<void> {
 	await engine.start();
 	await engine.syncAll();
 	await engine.settled();
-	if (failed) throw new Error(`${failed} notes were not synced`);
+	for (const [path, reason] of engine.notSynced) console.error(`${path} was left out: ${reason}`);
+	if (failed) throw new Error(`${failed} files were not synced`);
 	console.log("Synced");
 }
 

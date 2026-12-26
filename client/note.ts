@@ -23,6 +23,8 @@ export const REMOTE = "remote";
 const SURROGATES = 0xd800;
 const SURROGATE_COUNT = 0x800;
 const MAX_LINES = 0x10000 - SURROGATE_COUNT;
+/** Comparing two texts takes as long as the product of their lengths, at worst. This much takes about a second. */
+const MAX_WORK = 100_000_000;
 
 export class Note {
 	readonly id: string;
@@ -114,8 +116,12 @@ function compare(before: string, after: string): [number, string][] {
 	const parts: [number, string][] = [];
 	let removed = "";
 	let added = "";
+	let left = MAX_WORK;
 	const flush = () => {
-		if (removed || added) parts.push(...phrases(removed, added));
+		left -= work(removed, added);
+		// Without a limit, Obsidian freezes for minutes when another program rewrites a large file.
+		if (left >= 0) parts.push(...phrases(removed, added));
+		else parts.push(...replacement(removed, added));
 		removed = added = "";
 	};
 	for (const [kind, part] of lines(before, after)) {
@@ -130,6 +136,21 @@ function compare(before: string, after: string): [number, string][] {
 	return parts;
 }
 
+/** Counts only what lies between the first and the last difference. */
+function work(before: string, after: string): number {
+	const shortest = Math.min(before.length, after.length);
+	let start = 0;
+	while (start < shortest && before[start] === after[start]) start++;
+	let end = 0;
+	while (end < shortest - start && before.at(-end - 1) === after.at(-end - 1)) end++;
+	return (before.length - start - end) * (after.length - start - end);
+}
+
+const replacement = (before: string, after: string): [number, string][] => [
+	[diff.DELETE, before],
+	[diff.INSERT, after],
+];
+
 /** Letter by letter, two versions share letters by chance, and merges garble words. */
 function phrases(before: string, after: string): [number, string][] {
 	return diff(before, after, undefined, true);
@@ -139,11 +160,12 @@ function phrases(before: string, after: string): [number, string][] {
 function lines(before: string, after: string): [number, string][] {
 	const all = [before, after].map((text) => text.match(/[^\n]*\n|[^\n]+/g) ?? []);
 	const different = [...new Set(all.flat())];
-	if (different.length > MAX_LINES) return [[diff.DELETE, before], [diff.INSERT, after]];
+	if (different.length > MAX_LINES) return replacement(before, after);
 
 	const characters = new Map(different.map((line, index) => [line, String.fromCharCode(index < SURROGATES ? index : index + SURROGATE_COUNT)]));
 	const originals = new Map([...characters].map(([line, character]) => [character, line]));
 	const [from, to] = all.map((text) => text.map((line) => characters.get(line)).join(""));
+	if (work(from!, to!) > MAX_WORK) return replacement(before, after);
 	return diff(from!, to!).map(([kind, part]) => [kind, [...part].map((character) => originals.get(character)).join("")]);
 }
 

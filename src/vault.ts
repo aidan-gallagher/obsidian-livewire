@@ -2,18 +2,25 @@ import { DurableObject } from "cloudflare:workers";
 import { fromBase64, toBase64 } from "lib0/buffer";
 import * as Y from "yjs";
 
-import { IGNORE_FILE, isSyncable, REMOVED, SOCKET_PROTOCOL, UNKNOWN_CALL, withSuffix } from "./protocol.ts";
-import type { Call, CallReply, ClientMessage, Device, Feature, NoteSummary, ServerMessage, SyncReply, SyncRequest } from "./protocol.ts";
+import { IGNORE_FILE, isNote, isSyncable, REMOVED, SOCKET_PROTOCOL, UNKNOWN_CALL, withSuffix } from "./protocol.ts";
+import type { Call, CallReply, Calls, ClientMessage, Device, Feature, NoteSummary, ServerMessage, SyncReply, SyncRequest } from "./protocol.ts";
 import { serverAuth } from "./server.ts";
 
 const COMPACT_EVERY = 100;
+/** Edits this long come from programs that rewrite a whole file. A hundred of them would not fit in memory. */
+const COMPACT_AT_ONCE = 100_000;
+/** Cloudflare limits a row to 2 MB. */
+const MAX_ROW = 1_000_000;
 /** Until then, a device that edited a deleted note offline can still bring it back with everyone's edits. */
 const ERASE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 const SEEN_EVERY_MS = 60_000;
 /** Devices ping every 20 seconds. One that lost its network without saying so goes quiet, but its socket can stay open for minutes. */
 const ONLINE_MS = 45_000;
 
-const FEATURES: Feature[] = ["ignoreFile"];
+const FEATURES: Feature[] = ["ignoreFile", "textFiles"];
+
+/** What a device said it can handle, when it asked for the list of notes. Nothing until then. */
+type Known = Calls["list"]["request"] | null;
 
 /** `deleted` is when that happened, 0 for a note that exists, or 1 from before the time was kept. An erased note has no path. */
 type NoteRow = { id: string; path: string; version: number; deleted: number };
@@ -30,6 +37,9 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 			CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, added INTEGER NOT NULL, seen INTEGER NOT NULL);
 			CREATE TABLE IF NOT EXISTS used_invites (id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
 			CREATE TABLE IF NOT EXISTS updates (id TEXT, version INTEGER, data BLOB NOT NULL, PRIMARY KEY (id, version)) WITHOUT ROWID;
+			CREATE TABLE IF NOT EXISTS long_updates (
+				id TEXT, version INTEGER, part INTEGER, data BLOB NOT NULL, PRIMARY KEY (id, version, part)
+			) WITHOUT ROWID;
 		`);
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 	}
@@ -86,7 +96,8 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 		try {
 			switch (call.type) {
 				case "list":
-					return { result: this.list().filter(({ path }) => path !== IGNORE_FILE || call.request?.ignoreFile) };
+					sender?.serializeAttachment(call.request ?? {});
+					return { result: this.list().filter(({ path }) => handles(call.request, path)) };
 				case "features":
 					return { result: FEATURES };
 				case "sync":
@@ -194,11 +205,16 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 						deleted ? Date.now() : 0,
 					);
 				}
-				if (update) sql.exec("INSERT INTO updates VALUES (?, ?, ?)", id, version, fromBase64(update));
-				if (version % COMPACT_EVERY === 0) this.compact(id);
+				const data = update ? fromBase64(update) : new Uint8Array();
+				if (data.length > 0) this.store(id, version, data);
+				if (version % COMPACT_EVERY === 0 || data.length > COMPACT_AT_ONCE) this.compact(id, version);
 			});
 			const isIgnoreFile = path === IGNORE_FILE || before.path === IGNORE_FILE;
-			this.broadcast(isIgnoreFile ? { type: "ignoreFile" } : { type: "update", note: id, version, update: onlyText ? update : null }, sender);
+			this.broadcast(
+				isIgnoreFile ? { type: "ignoreFile" } : { type: "update", note: id, version, update: onlyText ? update : null },
+				sender,
+				(known) => handles(known, path) || (before.path !== "" && handles(known, before.path)),
+			);
 		}
 
 		// A device that was up to date is only missing its own edit, so the note does not need loading.
@@ -225,35 +241,73 @@ export class Vault extends DurableObject<Cloudflare.Env> {
 		}
 	}
 
-	private load(id: string): Uint8Array {
+	private store(id: string, version: number, data: Uint8Array): void {
 		const { sql } = this.ctx.storage;
-		const states = sql.exec<{ data: ArrayBuffer | null }>("SELECT state AS data FROM notes WHERE id = ?", id);
-		const updates = sql.exec<{ data: ArrayBuffer }>("SELECT data FROM updates WHERE id = ? ORDER BY version", id);
-		const parts = [...states, ...updates].flatMap((row) => (row.data ? [new Uint8Array(row.data)] : []));
-		return parts.length > 0 ? Y.mergeUpdates(parts) : Y.encodeStateAsUpdate(new Y.Doc());
+		if (data.length <= MAX_ROW) sql.exec("INSERT INTO updates VALUES (?, ?, ?)", id, version, data);
+		else for (let at = 0; at < data.length; at += MAX_ROW) sql.exec("INSERT INTO long_updates VALUES (?, ?, ?, ?)", id, version, at, data.slice(at, at + MAX_ROW));
+	}
+
+	private load(id: string): Uint8Array {
+		type Row = { version: number; data: ArrayBuffer | null };
+		const { sql } = this.ctx.storage;
+		const rows = [
+			...sql.exec<Row>("SELECT 0 AS version, state AS data FROM notes WHERE id = ?", id),
+			...sql.exec<Row>("SELECT version, data FROM updates WHERE id = ? ORDER BY version", id),
+		];
+		const updates = rows.flatMap(({ data }) => (data ? [new Uint8Array(data)] : []));
+		const long = Map.groupBy(sql.exec<Row>("SELECT version, data FROM long_updates WHERE id = ? ORDER BY version, part", id), ({ version }) => version);
+		for (const parts of long.values()) updates.push(join(parts.map(({ data }) => new Uint8Array(data!))));
+		return updates.length > 0 ? Y.mergeUpdates(updates) : Y.encodeStateAsUpdate(new Y.Doc());
 	}
 
 	/** Folds the stored edits into one state. Going through a Y.Doc also drops the content of deleted text. */
-	private compact(id: string): void {
+	private compact(id: string, version: number): void {
 		const doc = new Y.Doc();
 		Y.applyUpdate(doc, this.load(id));
-		this.ctx.storage.sql.exec("UPDATE notes SET state = ? WHERE id = ?", Y.encodeStateAsUpdate(doc), id);
-		this.ctx.storage.sql.exec("DELETE FROM updates WHERE id = ?", id);
+		const state = Y.encodeStateAsUpdate(doc);
 		doc.destroy();
+		this.clear(id);
+		if (state.length <= MAX_ROW) this.ctx.storage.sql.exec("UPDATE notes SET state = ? WHERE id = ?", state, id);
+		else this.store(id, version, state);
 	}
 
 	/** Leaves only the ID and version. */
 	private erase(id: string): void {
-		this.ctx.storage.sql.exec("UPDATE notes SET path = '', state = NULL WHERE id = ?", id);
-		this.ctx.storage.sql.exec("DELETE FROM updates WHERE id = ?", id);
+		this.ctx.storage.sql.exec("UPDATE notes SET path = '' WHERE id = ?", id);
+		this.clear(id);
 	}
 
-	private broadcast(message: ServerMessage, sender?: WebSocket): void {
+	/** Drops the text. */
+	private clear(id: string): void {
+		const { sql } = this.ctx.storage;
+		sql.exec("UPDATE notes SET state = NULL WHERE id = ?", id);
+		sql.exec("DELETE FROM updates WHERE id = ?", id);
+		sql.exec("DELETE FROM long_updates WHERE id = ?", id);
+	}
+
+	private broadcast(message: ServerMessage, sender?: WebSocket, wants: (known: Known) => boolean = () => true): void {
 		const data = JSON.stringify(message);
 		for (const socket of this.ctx.getWebSockets()) {
-			if (socket !== sender && socket.readyState === WebSocket.OPEN) socket.send(data);
+			if (socket === sender || socket.readyState !== WebSocket.OPEN) continue;
+			if (wants(socket.deserializeAttachment() as Known)) socket.send(data);
 		}
 	}
+}
+
+function join(parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
+	const whole = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
+	let at = 0;
+	for (const part of parts) {
+		whole.set(part, at);
+		at += part.length;
+	}
+	return whole;
+}
+
+/** Whether a device can sync the file at this path. An erased file has no path, and concerns every device. */
+function handles(known: Known, path: string): boolean {
+	if (path === IGNORE_FILE) return known?.ignoreFile === true;
+	return path === "" || isNote(path) || known?.textFiles === true;
 }
 
 /** Whether a device sent all the text it has, rather than only its latest edits. */

@@ -110,6 +110,11 @@ export default class Livewire extends Plugin {
 		return this.session?.live;
 	}
 
+	/** Files that stay on this device, and why. */
+	get notSynced(): ReadonlyMap<string, string> {
+		return this.session?.engine.notSynced ?? new Map();
+	}
+
 	async join(invitation: Invitation): Promise<void> {
 		await this.connect(await joinVault(post, invitation, this.settings.device));
 	}

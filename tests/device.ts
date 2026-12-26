@@ -2,6 +2,7 @@ import { Engine } from "../client/engine.ts";
 import type { Files, Remote, Store } from "../client/engine.ts";
 import { LiveRemote } from "../client/live.ts";
 import type { Note, NoteRecord } from "../client/note.ts";
+import { readText } from "../client/text.ts";
 import { IGNORE_FILE, UNKNOWN_CALL } from "../src/protocol.ts";
 import type { Connection, SyncRequest } from "../src/protocol.ts";
 
@@ -124,7 +125,10 @@ export class Device {
 	private createEngine(remote: Remote): Engine {
 		const files: Files = {
 			list: async () => [...this.files.keys()],
-			read: async (path) => this.files.get(path) ?? null,
+			read: async (path) => {
+				const text = this.files.get(path);
+				return text === undefined ? null : readText(path, new TextEncoder().encode(text));
+			},
 			write: async (path, text, expected) => {
 				if ((this.files.get(path) ?? null) !== expected) return false;
 				this.files.set(path, text);

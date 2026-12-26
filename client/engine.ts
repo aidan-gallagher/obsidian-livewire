@@ -2,14 +2,16 @@ import { fromBase64, toBase64 } from "lib0/buffer";
 import { uuidv4 } from "lib0/random";
 import * as Y from "yjs";
 
-import { IGNORE_FILE, isSyncable, UNKNOWN_CALL, withSuffix } from "../src/protocol.ts";
+import { IGNORE_FILE, isNote, isSyncable, UNKNOWN_CALL, withSuffix } from "../src/protocol.ts";
 import type { Feature, NoteSummary, SyncReply, SyncRequest } from "../src/protocol.ts";
 import { IgnoreRules, joinRules } from "./ignore.ts";
 import { Note, REMOTE } from "./note.ts";
 import type { NoteRecord } from "./note.ts";
+import { NotSynced } from "./text.ts";
 
 export interface Files {
 	list(): Promise<string[]>;
+	/** Null if there is no such file. Throws `NotSynced` if it cannot be synced as text. */
 	read(path: string): Promise<string | null>;
 	/** Writes only if the file still holds `expected` (null: does not exist). Returns whether it did. */
 	write(path: string, text: string, expected: string | null): Promise<boolean>;
@@ -97,6 +99,9 @@ export class Engine {
 	private readonly open = new Map<string, Note>();
 	private readonly queues = new Map<string, Promise<unknown>>();
 	private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+	/** Files that stay on this device, and why. */
+	readonly notSynced = new Map<string, string>();
+	private features: Feature[] = ["ignoreFile", "textFiles"];
 
 	constructor(options: EngineOptions) {
 		this.options = options;
@@ -123,7 +128,9 @@ export class Engine {
 
 	async syncAll(): Promise<void> {
 		await this.readRules();
+		this.features = await this.askFeatures();
 		let [remote, files] = await Promise.all([this.options.remote.list(), this.options.files.list()]);
+		this.notSynced.clear();
 		await this.findMissing(files);
 		await this.syncRules(remote, files.includes(IGNORE_FILE));
 		// Notes that arrived in the meantime were still held to the old rules, and may be missing from the old list.
@@ -160,6 +167,9 @@ export class Engine {
 			}
 		};
 		await Promise.all(Array.from({ length: PARALLEL_NOTES }, worker));
+		if (files.some((path) => isSyncable(path) && !this.ignores(path) && !this.syncs(path))) {
+			throw new OutdatedServer("Your server is too old for text files other than notes. Update the server to sync them");
+		}
 	}
 
 	/** Call when a file was created or changed, by an editor or by anything else. */
@@ -176,6 +186,7 @@ export class Engine {
 
 	async fileRenamed(from: string, to: string): Promise<void> {
 		const id = this.places.idAt(from);
+		this.notSynced.delete(from);
 		if (id === undefined) return await this.fileChanged(to);
 		if (!this.syncs(to) || this.ignores(from)) {
 			// Moving a note to where it does not sync removes it from other devices. Moving it back makes it a new note.
@@ -197,6 +208,7 @@ export class Engine {
 
 	async fileDeleted(path: string): Promise<void> {
 		const id = this.places.idAt(path);
+		this.notSynced.delete(path);
 		if (id === undefined) return;
 		this.places.remove(id);
 		await this.attempt(id, () => this.delete(id, path));
@@ -282,7 +294,7 @@ export class Engine {
 	}
 
 	private syncs(path: string): boolean {
-		return isSyncable(path) && !this.ignores(path);
+		return isSyncable(path) && !this.ignores(path) && (path === IGNORE_FILE || isNote(path) || this.features.includes("textFiles"));
 	}
 
 	/** Returns whether the ignore file changed. */
@@ -310,15 +322,15 @@ export class Engine {
 
 		const made = this.places.idAt(IGNORE_FILE) ?? (exists ? this.name(IGNORE_FILE) : undefined);
 		if (made === undefined || onServer(made)) return;
-		if (!(await this.serverHas("ignoreFile"))) throw new OutdatedServer(`Your server is too old for ${IGNORE_FILE}. Update the server, or remove the file`);
+		if (!this.features.includes("ignoreFile")) throw new OutdatedServer(`Your server is too old for ${IGNORE_FILE}. Update the server, or remove the file`);
 		await exchange(made);
 	}
 
-	private async serverHas(feature: Feature): Promise<boolean> {
+	private async askFeatures(): Promise<Feature[]> {
 		try {
-			return (await this.options.remote.features()).includes(feature);
+			return await this.options.remote.features();
 		} catch (error) {
-			if (error instanceof Error && error.message === UNKNOWN_CALL) return false;
+			if (error instanceof Error && error.message === UNKNOWN_CALL) return [];
 			throw error;
 		}
 	}
@@ -333,7 +345,14 @@ export class Engine {
 
 		const suspicious = missing.length >= SUSPICIOUS_LOSS && missing.length > notes.length / 2;
 		const unknown = new Map<string, string>();
-		for (const path of listed) if (this.syncs(path) && this.places.idAt(path) === undefined) unknown.set(path, (await files.read(path)) ?? "");
+		for (const path of listed) {
+			if (!this.syncs(path) || this.places.idAt(path) !== undefined) continue;
+			try {
+				unknown.set(path, (await files.read(path)) ?? "");
+			} catch (error) {
+				if (!(error instanceof NotSynced)) throw error;
+			}
+		}
 
 		for (const [id, path] of missing) {
 			await this.attempt(id, async () => {
@@ -618,8 +637,11 @@ export class Engine {
 	private async attempt(id: string, work: () => Promise<void>): Promise<void> {
 		try {
 			await this.run(id, work);
+			this.notSynced.delete(this.places.pathOf(id) ?? "");
 		} catch (error) {
-			this.options.onError?.(this.places.pathOf(id) ?? id, error);
+			const path = this.places.pathOf(id) ?? id;
+			if (error instanceof NotSynced) this.notSynced.set(path, error.message);
+			else this.options.onError?.(path, error);
 		}
 	}
 

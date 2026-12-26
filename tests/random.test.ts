@@ -12,7 +12,7 @@ const STEPS = 40;
 /** From this number on, a step restarts the device or does nothing. */
 const RESTART = 0.9;
 /** Notes in `ignored/` stay on their device, so a note that moves there is deleted from the others. */
-const PATHS = ["a.md", "b.md", "c.md", "d/a.md", "d/b.md", "ignored/a.md", "ignored/b.md"];
+const PATHS = ["a.md", "b.md", "c.txt", "d/a.md", "d/b.md", "ignored/a.md", "ignored/b.md"];
 
 /** Gives the same numbers for the same seed (mulberry32). */
 function numbers(seed: number): () => number {

@@ -14,6 +14,8 @@ export interface LiveHandlers {
 }
 
 const TIMEOUT_MS = 10_000;
+/** A long text file takes a while on a slow network. */
+const SYNC_TIMEOUT_MS = 60_000;
 const PING_MS = 20_000;
 const MAX_RETRY_MS = 30_000;
 const WAKE_MS = 3000;
@@ -30,6 +32,7 @@ export class LiveRemote implements Remote {
 	private retryTimer: ReturnType<typeof setTimeout> | undefined;
 	private pingTimer: ReturnType<typeof setInterval> | undefined;
 	private heardAt = 0;
+	private unsent = 0;
 
 	constructor({ server, vault, token }: Connection, handlers: LiveHandlers) {
 		this.url = `${server.replace(/^http/, "ws")}${API}/${vault}/live`;
@@ -91,7 +94,7 @@ export class LiveRemote implements Remote {
 	}
 
 	list(): Promise<NoteSummary[]> {
-		return this.call("list", { ignoreFile: true });
+		return this.call("list", { ignoreFile: true, textFiles: true });
 	}
 
 	features(): Promise<Feature[]> {
@@ -110,7 +113,7 @@ export class LiveRemote implements Remote {
 		if (this.socket?.readyState !== WebSocket.OPEN) return Promise.reject(new Error("Not connected"));
 		const id = this.nextId++;
 		return new Promise((resolve, reject) => {
-			const timer = setTimeout(() => this.waiting.get(id)?.reject(new Error("The server did not reply")), TIMEOUT_MS);
+			const timer = setTimeout(() => this.waiting.get(id)?.reject(new Error("The server did not reply")), type === "sync" ? SYNC_TIMEOUT_MS : TIMEOUT_MS);
 			const finish = () => {
 				clearTimeout(timer);
 				this.waiting.delete(id);
@@ -129,6 +132,9 @@ export class LiveRemote implements Remote {
 
 	/** A phone that slept can hold a dead socket that never reports closing, and a bad network one that never opens. */
 	private ping(socket: WebSocket): void {
+		// Pings wait behind a long message, but the connection works as long as less of that is left each time.
+		if (socket.bufferedAmount < this.unsent) this.heardAt = Date.now();
+		this.unsent = socket.bufferedAmount;
 		if (this.isSilent()) this.connect();
 		else if (socket.readyState === WebSocket.OPEN) socket.send("ping");
 	}

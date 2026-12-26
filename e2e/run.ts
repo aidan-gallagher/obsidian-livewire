@@ -547,6 +547,37 @@ await check("an ignore file made in another program stops a note at once, also w
 	for (const app of apps) await retry(async () => assert.equal(await app.status(), "Synced", app.name), 15_000);
 });
 
+await check("text files other than notes sync too, exactly as they are", async () => {
+	const table = "\uFEFFname,town\nZoë,Åre\n";
+	await laptop.write("Data/table.csv", table);
+	await laptop.write("Data/run.sh", "echo one\n");
+	await laptop.write("Data/marked.md", "\uFEFFone\n");
+	await laptop.write("Data/old.txt", "");
+	await writeFile(join(laptop.vault, "Data/old.txt"), Buffer.from("caf\xe9", "latin1"));
+	await allSaved("Data/table.csv", table);
+	await allSaved("Data/run.sh", "echo one\n");
+	await phone.write("Data/table.csv", `${table}Ann,Leeds\n`);
+	await allSaved("Data/table.csv", `${table}Ann,Leeds\n`);
+	// Obsidian leaves the mark out when it reads a note, but not when it changes one.
+	await retry(async () => assert.equal(await phone.read("Data/marked.md"), "one\n"));
+	await phone.write("Data/marked.md", "one\ntwo\n");
+	await retry(async () => assert.equal(await laptop.read("Data/marked.md"), "\uFEFFone\ntwo\n"));
+	await laptop.page.evaluate(async () => {
+		const { app } = window as any;
+		await app.fileManager.renameFile(app.vault.getFileByPath("Data/run.sh"), "Data/go.sh");
+	});
+	await allSaved("Data/go.sh", "echo one\n");
+	await retry(async () => assert.equal(await phone.exists("Data/run.sh"), false));
+	assert.equal((await readFile(join(laptop.vault, "Data/old.txt"))).toString("latin1"), "caf\xe9");
+	await laptop.openSettings();
+	const row = await laptop.setting("One file doesn't sync");
+	assert.equal(await row.locator(".setting-item-description").textContent(), "Data/old.txt: It is not saved as UTF-8 text");
+	await row.page().screenshot({ path: `${shots}/not-synced-laptop.png` });
+	await rm(join(laptop.vault, "Data/old.txt"));
+	await laptop.closeSettings();
+	for (const app of apps) await retry(async () => assert.equal(await app.status(), "Synced", app.name), 15_000);
+});
+
 await check("another vault syncs through the same server, and stays separate", async () => {
 	const work = new ObsidianApp(root, "Work", 9304);
 	const workNotes = { "Plan.md": "for work\n" };

@@ -11,7 +11,7 @@ export class HttpRemote implements Remote {
 	}
 
 	async list(): Promise<NoteSummary[]> {
-		return (await this.call({ type: "list", request: { ignoreFile: true } })) as NoteSummary[];
+		return (await this.call({ type: "list", request: { ignoreFile: true, textFiles: true } })) as NoteSummary[];
 	}
 
 	async features(): Promise<Feature[]> {

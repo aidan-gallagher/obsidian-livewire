@@ -4,14 +4,15 @@ import qrcode from "qrcode-generator";
 
 import { cleanServer, deviceId, invitationLink, readInvitation, Refusal } from "../client/pairing.ts";
 import type { Invitation } from "../client/pairing.ts";
-import { IGNORE_FILE } from "../src/protocol.ts";
+import { isNote } from "../src/protocol.ts";
 import type { Connection, Device } from "../src/protocol.ts";
 import type Livewire from "./main.ts";
-import { countSyncedNotes } from "./storage.ts";
+import { syncedFiles } from "./storage.ts";
 
 const SETUP_GUIDE = "https://obsidian-livewire-site.aidangallagher.workers.dev/set-up";
 const UPDATE_GUIDE = "https://github.com/aidan-gallagher/obsidian-livewire#update-your-server";
 const REFRESH_MS = 2000;
+const MAX_LISTED = 20;
 const INVITATION_MS = 10 * 60_000;
 
 /** An invitation on the screen, until a device uses it. */
@@ -159,8 +160,13 @@ export class SettingsTab extends PluginSettingTab {
 	}
 
 	private showConnected(connection: Connection): void {
-		const status = new Setting(this.addGroup());
-		this.drawStatus = () => this.showStatus(status);
+		const group = this.addGroup();
+		const status = new Setting(group);
+		const notSynced = new Setting(group);
+		this.drawStatus = () => {
+			this.showStatus(status);
+			this.showNotSynced(notSynced);
+		};
 		this.drawStatus();
 
 		const add = this.addGroup("Add a device");
@@ -193,7 +199,7 @@ export class SettingsTab extends PluginSettingTab {
 			],
 			Syncing: ["refresh-cw", "--text-muted", "Syncing your notes…", ""],
 			Error: ["triangle-alert", "--text-error", "Some notes did not sync", "They are safe on this device."],
-			"Outdated server": ["triangle-alert", "--text-error", "Update your server", `It's too old for your ${IGNORE_FILE} file. Until you update it, some notes won't sync.`],
+			"Outdated server": ["triangle-alert", "--text-error", "Update your server", "It's too old for some of your files. Until you update it, they won't sync."],
 			Offline: ["cloud-off", "--text-muted", navigator.onLine ? "Connecting to your server…" : "You're offline", "Changes are saved here, and sync once you're connected."],
 			"Not connected": ["cloud-off", "--text-muted", "Not connected", ""],
 		}[plugin.status];
@@ -204,6 +210,17 @@ export class SettingsTab extends PluginSettingTab {
 		row.setName(createFragment((parts) => parts.append(mark, name))).setDesc(description);
 		if (plugin.status === "Error") row.addButton((button) => button.setButtonText("Try again").onClick(() => void plugin.syncAll()));
 		if (plugin.status === "Outdated server") row.addButton((button) => button.setButtonText("Show me how").onClick(() => window.open(UPDATE_GUIDE)));
+	}
+
+	private showNotSynced(row: Setting): void {
+		const files = [...this.plugin.notSynced];
+		row.settingEl.toggle(files.length > 0);
+		row.setName(files.length === 1 ? "One file doesn't sync" : `${files.length} files don't sync`).setDesc(
+			createFragment((list) => {
+				for (const [path, reason] of files.slice(0, MAX_LISTED)) list.createDiv({ text: `${path}: ${reason}` });
+				if (files.length > MAX_LISTED) list.createDiv({ text: `And ${files.length - MAX_LISTED} more` });
+			}),
+		);
 	}
 
 	/** Shows a link that adds one device, and says so once a device has used it. */
@@ -333,11 +350,11 @@ function lastSeen(device: Device): string {
 export async function confirmPairing(plugin: Livewire, invitation: Invitation): Promise<void> {
 	const { vault } = plugin.app;
 	const { host } = new URL(invitation.server);
-	const count = await countSyncedNotes(plugin.app);
+	const files = await syncedFiles(plugin.app);
 	const effect = invitation.isNew
 		? await describeUpload(plugin, host)
-		: count
-			? `${countNotes(count)} in this vault will be shared with ${host}, and with every device connected there.`
+		: files.length
+			? `${countFiles(files)} in this vault will be shared with ${host}, and with every device connected there.`
 			: `Your notes on ${host} will be copied into this vault. Anything you write here will be shared with every device connected there.`;
 	const replaces = plugin.settings.connection ? " This replaces the vault it syncs with now." : "";
 	ask(plugin, `Sync “${vault.getName()}”?`, `${effect}${replaces} Only continue if you made this link yourself.`, "Sync this vault", async () => {
@@ -346,12 +363,17 @@ export async function confirmPairing(plugin: Livewire, invitation: Invitation): 
 	});
 }
 
-const countNotes = (count: number) => `The ${count === 1 ? "one note" : `${count} notes`}`;
+function countFiles(paths: string[]): string {
+	const notes = paths.filter(isNote).length;
+	const others = paths.length - notes;
+	if (!others) return `The ${notes === 1 ? "one note" : `${notes} notes`}`;
+	return `The ${notes} ${notes === 1 ? "note" : "notes"} and ${others} other ${others === 1 ? "file" : "files"}`;
+}
 
 /** What starting a new vault on a server does. */
 async function describeUpload(plugin: Livewire, where: string): Promise<string> {
-	const count = await countSyncedNotes(plugin.app);
-	return count ? `${countNotes(count)} in this vault will be uploaded to ${where}.` : `This vault has no notes yet. The ones you write will be uploaded to ${where}.`;
+	const files = await syncedFiles(plugin.app);
+	return files.length ? `${countFiles(files)} in this vault will be uploaded to ${where}.` : `This vault has no notes yet. The ones you write will be uploaded to ${where}.`;
 }
 
 function tell(plugin: Livewire, title: string, text: string): void {
